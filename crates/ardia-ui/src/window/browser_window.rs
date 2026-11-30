@@ -521,7 +521,8 @@ impl BrowserWindowView {
         }
         if change.only_tab_details()
             && !self.shows_any(&change.state, &change.tabs)
-            && !crate::live::feed::site_rows_touched(&self.state, &change.state, &change.tabs)
+            && (change.progress_only
+                || !crate::live::feed::site_rows_touched(&self.state, &change.state, &change.tabs))
         {
             ardia_telemetry::counts::count("window_ticks_skipped_for_other_windows");
             self.state = change.state;

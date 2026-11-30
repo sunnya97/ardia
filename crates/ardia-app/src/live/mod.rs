@@ -831,22 +831,9 @@ impl LiveHub {
             .get(folder)
             .filter(|f| !f.kind.fetches())
             .cloned()?;
-        let profile = folder.profile_id.clone();
         let state = store.snapshot();
         let found = ardia_state::live::site_tabs::find_in(&state, &folder, tab)?;
-        let shows_other_profile = state
-            .window(found.window.as_str())
-            .is_some_and(|w| w.profile_id.as_str() != profile);
-        if shows_other_profile {
-            self.run_action(
-                store,
-                Action::SwitchProfile {
-                    window: found.window.clone(),
-                    profile: ardia_state::ProfileId::new(&profile),
-                },
-            );
-        }
-        let shown = ardia_state::live::site_tabs::shown_on_activation(&store.snapshot(), &found);
+        let shown = ardia_state::live::site_tabs::shown_on_activation(&state, &found);
         let activated = self.run_action(
             store,
             Action::ActivateTab {
