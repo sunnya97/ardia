@@ -248,7 +248,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | Cookies and site data | cookies, storage per origin | Chrome's Cookies and storage | ✅ `sites.clearData`; ⛔ cookie values |
 | Favicons | icon per page | Chrome's Favicons database, app cache | 🔍 `favicons.get` |
 | Shared folders | groups backed by a folder, their identities | `shared-folders.json`, `.ardia-folder.json` | 🔍 `sharedFolders.list`; 🗺️ share, add, sync, stop |
-| Live folders | pull request and document folders, their items, hidden and read state, connected accounts | `live.json` | ✅ `live.*`; ⛔ account tokens |
+| Live folders | pull request, document and site tab folders, their items, hidden and read state, connected accounts | `live.json` | ✅ `live.*`; ⛔ account tokens |
 | Sidebar layout | width, side, pinned collapsed, auto-hide | `settings` (`sidebarWidth`, `sidebarSide`, `autoHideTabs`), profiles (`pinnedCollapsed`) | ✅ through `settings.set`, `profiles.update`, `windows.setLayout` |
 | Presets and themes | setup codes, profile looks, theme files | `settings`, `themes/*.json`, profiles (`theme`) | ✅ `profiles.setLook`, `presets.apply`, `presets.describe` |
 | Omnibox | providers, bangs state, approvals | `settings.omniboxProviders`, `bangs-state.json`, `automation-approvals.json` | ✅ providers through `settings.set`; 🗺️ bangs |
@@ -399,7 +399,10 @@ Each area is its own file: `socketPins.ts`, `socketFavicons.ts`, `socketSharedFo
   - `run` `closeTab` and `closeTabGroup` when the tab or its group is in a shared folder's tree;
   - `profiles.delete` of a profile that has a shared folder;
   - `airTraffic.addRule`/`updateRule` for a group in a shared folder's tree.
-- **Live folders** (`state/live`). `create` refuses a source that isn't connected (connecting asks for tokens and a
+- **Live folders** (`state/live`). `live.create {"kind":"siteTabs","site":"example.org"}` creates a folder of open
+  tabs on that hostname and its subdomains in the chosen profile. For this kind, `live.items` returns rows with `tab`, `window`, `title` and `url`.
+  Pass the tab ID as `item` to `live.open` to switch to it in its own window. Deleting this folder leaves its tabs open.
+  For pull request and document folders, `create` refuses a source that isn't connected (connecting asks for tokens and a
   browser sign-in, so it stays in Settings › Automations); `remove` is Delete Live Folder and closes its tabs, as the
   menu does. Account tokens are never read. `create` checks the name and sources before saving anything, and with no
   `sources` takes the connected ones of its kind, refusing when none is. A refresh asked for while one runs with other

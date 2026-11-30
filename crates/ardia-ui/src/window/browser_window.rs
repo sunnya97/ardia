@@ -280,7 +280,8 @@ impl BrowserWindowView {
                 | HostTopics::FILE_ICONS
                 | HostTopics::PLUGINS
                 | HostTopics::SITE
-                | HostTopics::UPDATES,
+                | HostTopics::UPDATES
+                | HostTopics::PEOPLE,
             window,
             cx,
             Self::on_host_data,
@@ -518,7 +519,10 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("window_store_batches_already_applied");
             return;
         }
-        if change.only_tab_details() && !self.shows_any(&change.state, &change.tabs) {
+        if change.only_tab_details()
+            && !self.shows_any(&change.state, &change.tabs)
+            && !crate::live::feed::site_rows_touched(&self.state, &change.state, &change.tabs)
+        {
             ardia_telemetry::counts::count("window_ticks_skipped_for_other_windows");
             self.state = change.state;
             self.applied_revision = change.revision;
@@ -1062,6 +1066,18 @@ impl BrowserWindowView {
                     &self.window_id,
                     &state,
                     &folder,
+                    window,
+                    cx,
+                );
+            }
+            Msg::NewSiteTabsFolder(rejected) => {
+                let state = Arc::clone(&self.state);
+                crate::live::site_prompt::ask_site(
+                    &self.host,
+                    &self.emit,
+                    &self.window_id,
+                    &state,
+                    rejected,
                     window,
                     cx,
                 );
@@ -3333,7 +3349,7 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let now = crate::sidebar::motion_clock::now();
-        crate::live::feed::publish_for(&self.host);
+        crate::live::feed::publish_for(&self.host, &self.state);
         let state = Arc::clone(&self.state);
         let Some(browser) = state.window(self.window_id.as_str()).cloned() else {
             return div().id("browser-window").into_any_element();

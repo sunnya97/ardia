@@ -83,6 +83,7 @@ pub enum Msg {
     ExitPip(TabId),
     EditPinnedUrl(TabId),
     NewTileFolder(TabId),
+    NewSiteTabsFolder(Option<String>),
     RenameTileFolder(String),
     PluginMenu {
         plugin: String,

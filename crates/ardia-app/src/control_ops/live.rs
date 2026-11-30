@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use ardia_state::BrowserState;
 use ardia_state::live::{
     FolderState, LiveCommand, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId, LiveState,
+    site_tabs,
 };
 use serde_json::{Map, Value, json};
 
@@ -22,15 +24,19 @@ fn hub() -> Result<&'static Arc<LiveHub>, ControlError> {
         .ok_or_else(|| failed("Live folders haven't started yet; try again in a moment."))
 }
 
-fn sources_of(kind: LiveFolderKind) -> &'static [LiveSourceId] {
-    match kind {
-        LiveFolderKind::PullRequests => &[LiveSourceId::Github, LiveSourceId::Bitbucket],
-        LiveFolderKind::Documents => &[
-            LiveSourceId::Notion,
-            LiveSourceId::Confluence,
-            LiveSourceId::Gdrive,
-        ],
-    }
+fn site_tab_rows(browser: &BrowserState, f: &LiveFolder) -> Vec<Value> {
+    site_tabs::folder_tabs(browser, f)
+        .into_iter()
+        .filter_map(|x| browser.tab(x.tab.as_str()))
+        .map(|t| {
+            json!({
+                "tab": t.id,
+                "window": t.window_id,
+                "title": t.custom_title.as_deref().unwrap_or(&t.title),
+                "url": t.url,
+            })
+        })
+        .collect()
 }
 
 fn keys(sources: &[LiveSourceId]) -> Vec<&'static str> {
@@ -59,7 +65,7 @@ fn state_name(state: FolderState) -> &'static str {
     }
 }
 
-fn folder_row(l: &LiveState, f: &LiveFolder) -> Value {
+fn folder_row(l: &LiveState, f: &LiveFolder, browser: &BrowserState) -> Value {
     let whole = serde_json::to_value(f).unwrap_or_default();
     let field = |k: &str| whole.get(k).cloned().unwrap_or(Value::Null);
     let status = l.status.get(&f.id).map_or_else(
@@ -77,7 +83,7 @@ fn folder_row(l: &LiveState, f: &LiveFolder) -> Value {
         },
     );
     let count = |m: usize| json!(m);
-    json!({
+    let mut row = json!({
         "id": f.id,
         "profile": f.profile_id,
         "kind": field("kind"),
@@ -92,17 +98,27 @@ fn folder_row(l: &LiveState, f: &LiveFolder) -> Value {
         "hiddenRepos": f.hidden_repos,
         "showNewRepos": f.show_new_repos,
         "status": status,
-        "items": count(l.items.get(&f.id).map_or(0, Vec::len)),
+        "items": count(if f.kind.fetches() {
+            l.items.get(&f.id).map_or(0, Vec::len)
+        } else {
+            site_tabs::folder_tabs(browser, f).len()
+        }),
         "unread": count(l.unread.get(&f.id).map_or(0, Vec::len)),
         "hidden": count(l.hidden.get(&f.id).map_or(0, Vec::len)),
         "createdAt": f.created_at,
-    })
+    });
+    if f.kind == LiveFolderKind::SiteTabs
+        && let Some(object) = row.as_object_mut()
+    {
+        object.insert("site".into(), json!(f.site));
+    }
+    row
 }
 
-fn row_now(id: &str) -> Result<Value, ControlError> {
+fn row_now(c: &AppCoordinator, id: &str) -> Result<Value, ControlError> {
     let l = hub()?.snapshot();
     let f = folder_of(&l, Some(&json!(id)))?;
-    Ok(folder_row(&l, &f))
+    Ok(folder_row(&l, &f, &now(c)))
 }
 
 fn list(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -111,13 +127,14 @@ fn list(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
         None => None,
     };
     let l = hub()?.snapshot();
+    let browser = now(c);
     let folders: Vec<Value> = l
         .folder_order
         .iter()
         .filter_map(|id| l.folders.get(id))
         .filter(|f| !ardia_state::ProfileId::new(f.profile_id.as_str()).is_incognito())
         .filter(|f| profile.as_ref().is_none_or(|p| p.as_str() == f.profile_id))
-        .map(|f| folder_row(&l, f))
+        .map(|f| folder_row(&l, f, &browser))
         .collect();
     let accounts: Map<String, Value> = l
         .accounts
@@ -143,6 +160,9 @@ fn sendable(item: &LiveItem) -> Value {
 fn items(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let l = hub()?.snapshot();
     let f = folder_of(&l, p.get("folder"))?;
+    if !f.kind.fetches() {
+        return Ok(page(site_tab_rows(&now(c), &f), p));
+    }
     let done = l.completed.get(&f.id).cloned().unwrap_or_default();
     let completed: std::collections::HashSet<String> =
         done.iter().map(|d| d.item.id.clone()).collect();
@@ -177,15 +197,16 @@ fn items(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
             }));
         }
     }
-    let _ = c;
     Ok(page(rows, p))
 }
 
-fn kind_of(p: &Value) -> LiveFolderKind {
-    if p.get("kind").and_then(Value::as_str) == Some("documents") {
-        LiveFolderKind::Documents
-    } else {
-        LiveFolderKind::PullRequests
+fn kind_of(p: &Value) -> Result<LiveFolderKind, ControlError> {
+    match p.get("kind") {
+        None | Some(Value::Null) => Ok(LiveFolderKind::PullRequests),
+        Some(given) => given
+            .as_str()
+            .and_then(LiveFolderKind::from_key)
+            .ok_or_else(|| bad("kind is pullRequests, documents or siteTabs.")),
     }
 }
 
@@ -194,7 +215,18 @@ fn sources_for(
     kind: LiveFolderKind,
     given: Option<&Value>,
 ) -> Result<Vec<LiveSourceId>, ControlError> {
-    let allowed = sources_of(kind);
+    let allowed = kind.sources();
+    if !kind.fetches() {
+        let named = given
+            .and_then(Value::as_array)
+            .is_some_and(|list| !list.is_empty());
+        if named || given.is_some_and(|g| !g.is_array() && !g.is_null()) {
+            return Err(bad(
+                "A siteTabs folder reads open tabs on its site and takes no sources.",
+            ));
+        }
+        return Ok(Vec::new());
+    }
     let Some(given) = given else {
         let connected = l.connected_sources(kind);
         if connected.is_empty() {
@@ -258,36 +290,71 @@ fn name_of(value: &Value) -> Result<String, ControlError> {
     Ok(name)
 }
 
+fn site_of(kind: LiveFolderKind, given: Option<&Value>) -> Result<Option<String>, ControlError> {
+    let given = given.filter(|g| !g.is_null());
+    if kind != LiveFolderKind::SiteTabs {
+        return match given {
+            Some(_) => Err(bad("Only a siteTabs folder takes a site.")),
+            None => Ok(None),
+        };
+    }
+    let Some(given) = given else {
+        return Err(bad(
+            "A siteTabs folder needs a site, a host like example.com or an http(s) address.",
+        ));
+    };
+    given
+        .as_str()
+        .and_then(site_tabs::canonical_site)
+        .map(Some)
+        .ok_or_else(|| {
+            bad(format!(
+                "site is a host like example.com or an http(s) address, not {}.",
+                shown(Some(given))
+            ))
+        })
+}
+
 fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let profile = profile_arg(&now(c), p.get("profile"))?;
-    let kind = kind_of(p);
+    let kind = kind_of(p)?;
     let name = p.get("name").map(name_of).transpose()?;
     let hub = hub()?;
     let sources = sources_for(&hub.snapshot(), kind, p.get("sources"))?;
+    let site = site_of(kind, p.get("site"))?;
     let id = hub.new_folder_id();
     let at = crate::live::now_ms();
     let made = hub.update(true, |s| {
-        let id = s.create_folder(id, profile.as_str(), kind, Some(sources), at);
+        let id = match &site {
+            Some(site) => s.create_site_folder(id, profile.as_str(), site, at)?,
+            None => s.create_folder(id, profile.as_str(), kind, Some(sources), at),
+        };
         if let Some(name) = name {
             s.update_folder(&id, |f| f.name = name);
         }
-        id
+        Some(id)
     });
+    let made = made.unwrap_or_default();
     expect(
         hub.snapshot().folders.contains_key(&made),
         "the live folder wasn't made.",
     )?;
-    hub.command(LiveCommand::Refresh {
-        folder: made.clone(),
-        manual: false,
-    });
-    row_now(&made)
+    if kind.fetches() {
+        hub.command(LiveCommand::Refresh {
+            folder: made.clone(),
+            manual: false,
+        });
+    }
+    row_now(c, &made)
 }
 
 fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let l = hub.snapshot();
     let f = folder_of(&l, p.get("folder"))?;
+    if !f.kind.fetches() && (p.get("filters").is_some() || p.get("sources").is_some()) {
+        return Err(bad("A siteTabs folder has no sources or filters."));
+    }
     let mut commands = Vec::new();
     if let Some(name) = p.get("name") {
         commands.push(LiveCommand::Rename {
@@ -347,8 +414,7 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     for command in commands {
         hub.command(command);
     }
-    let _ = c;
-    row_now(&f.id)
+    row_now(c, &f.id)
 }
 
 fn remove(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -367,6 +433,9 @@ fn refresh(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
         Ok(f) => f,
         Err(e) => return done(Err(e)),
     };
+    if !f.kind.fetches() {
+        return done(row_now(c, &f.id));
+    }
     hub.command(LiveCommand::Refresh {
         folder: f.id.clone(),
         manual: true,
@@ -385,16 +454,18 @@ fn refresh(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             }
             let _ = crate::content_blocker::delay(std::time::Duration::from_millis(100)).await;
         }
-        let serving = weak
-            .upgrade()
+        let coordinator = weak.upgrade();
+        let serving = coordinator
+            .as_ref()
             .is_some_and(|c| c.program_control_on() && (connection == 0 || c.control_connection_live(connection)));
-        if !serving {
+        let (Some(coordinator), true) = (coordinator, serving) else {
             return done(Err(failed(
                 "Control was turned off during the refresh. The folder's hidden items were already shown again; nothing else changed.",
             )));
-        }
+        };
         let l = hub.snapshot();
-        let row = l.folders.get(&f.id).map_or_else(|| folder_row(&l, &f), |now| folder_row(&l, now));
+        let browser = now(&coordinator);
+        let row = l.folders.get(&f.id).map_or_else(|| folder_row(&l, &f, &browser), |now| folder_row(&l, now, &browser));
         done(Ok(row));
     });
 }
@@ -408,7 +479,7 @@ fn id_list(p: &Value) -> Option<Vec<String>> {
     })
 }
 
-fn hide(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
+fn hide(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let l = hub.snapshot();
     let f = folder_of(&l, p.get("folder"))?;
@@ -439,24 +510,24 @@ fn hide(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
         folder: f.id.clone(),
         items: wanted,
     });
-    row_now(&f.id)
+    row_now(c, &f.id)
 }
 
-fn unhide(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
+fn unhide(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let f = folder_of(&hub.snapshot(), p.get("folder"))?;
     hub.update(true, |s| s.unhide(&f.id));
-    row_now(&f.id)
+    row_now(c, &f.id)
 }
 
-fn mark_read(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
+fn mark_read(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let f = folder_of(&hub.snapshot(), p.get("folder"))?;
     hub.command(LiveCommand::MarkRead {
         folder: f.id.clone(),
         items: id_list(p),
     });
-    row_now(&f.id)
+    row_now(c, &f.id)
 }
 
 fn repo_shaped(repo: &str) -> bool {
@@ -469,7 +540,7 @@ fn repo_shaped(repo: &str) -> bool {
         && !rest.chars().any(char::is_whitespace)
 }
 
-fn set_repo_hidden(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
+fn set_repo_hidden(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let f = folder_of(&hub.snapshot(), p.get("folder"))?;
     if f.kind != LiveFolderKind::PullRequests {
@@ -493,7 +564,7 @@ fn set_repo_hidden(_: &AppCoordinator, _: u64, p: &Value) -> Result<Value, Contr
             manual: false,
         });
     }
-    row_now(&f.id)
+    row_now(c, &f.id)
 }
 
 fn open(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -501,6 +572,23 @@ fn open(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let l = hub.snapshot();
     let f = folder_of(&l, p.get("folder"))?;
     let item_id = p["item"].as_str().unwrap_or_default().to_owned();
+    if !f.kind.fetches() {
+        if p.get("window").is_some() || p.get("background").is_some() {
+            return Err(bad(
+                "A siteTabs item is an open tab; it's shown where it is, without window or background.",
+            ));
+        }
+        let Some((tab, window)) = hub.reveal_site_tab(&f.id, &item_id) else {
+            return Err(ControlError::new(
+                "no_window",
+                format!(
+                    "There's no open tab {} in that folder.",
+                    shown(p.get("item"))
+                ),
+            ));
+        };
+        return Ok(json!({ "tab": tab, "window": window }));
+    }
     if l.folder_item(&f.id, &item_id).is_none()
         && !l
             .completed
@@ -537,7 +625,7 @@ pub const METHODS: &[SocketMethod] = &[
     SocketMethod {
         name: "live.list",
         mutates: false,
-        description: "Live folders (pull requests, documents) with their status and counts, and the connected accounts",
+        description: "Live folders (pull requests, documents, a site's open tabs) with their status and counts, and the connected accounts",
         params: || old::params("live.list"),
         result: "{folders: [{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}], accounts}",
         run: Run::Now(list),
@@ -546,16 +634,16 @@ pub const METHODS: &[SocketMethod] = &[
     SocketMethod {
         name: "live.items",
         mutates: false,
-        description: "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread",
+        description: "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread; a siteTabs folder lists its open tabs as {tab, window, title, url}",
         params: || old::params("live.items"),
-        result: "{items: [{item, shown, unread, completed}], total, nextOffset}",
+        result: "{items: [{item, shown, unread, completed} | {tab, window, title, url}], total, nextOffset}",
         run: Run::Now(items),
         wait: None,
     },
     SocketMethod {
         name: "live.create",
         mutates: true,
-        description: "Make a live folder in a profile's sidebar; it fetches at once",
+        description: "Make a live folder in a profile's sidebar. A siteTabs folder lists the site's open tabs at once; account-backed folders fetch their items on creation.",
         params: || old::params("live.create"),
         result: "{id, profile, kind, name, sources, filters, status, items, unread, hidden, …}",
         run: Run::Now(create),
@@ -627,7 +715,7 @@ pub const METHODS: &[SocketMethod] = &[
     SocketMethod {
         name: "live.open",
         mutates: true,
-        description: "Open a live folder's item as a tab in a window showing its profile",
+        description: "Open a live folder's item as a tab in a window showing its profile; for a siteTabs folder, item is a tab id from live.items and that tab is shown in its own window",
         params: || old::params("live.open"),
         result: "{tab, window}",
         run: Run::Now(open),

@@ -5,6 +5,7 @@ use serde_json::Value;
 
 pub mod documents;
 pub mod github;
+pub mod site_tabs;
 
 pub const MAX_KNOWN: usize = 600;
 pub const MAX_COMPLETED: usize = 20;
@@ -76,13 +77,39 @@ impl LiveSourceId {
 pub enum LiveFolderKind {
     PullRequests,
     Documents,
+    SiteTabs,
 }
 
 impl LiveFolderKind {
+    pub const ALL: [LiveFolderKind; 3] = [
+        LiveFolderKind::PullRequests,
+        LiveFolderKind::Documents,
+        LiveFolderKind::SiteTabs,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            LiveFolderKind::PullRequests => "pullRequests",
+            LiveFolderKind::Documents => "documents",
+            LiveFolderKind::SiteTabs => "siteTabs",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<LiveFolderKind> {
+        LiveFolderKind::ALL
+            .into_iter()
+            .find(|kind| kind.key() == key)
+    }
+
+    pub const fn fetches(self) -> bool {
+        !matches!(self, LiveFolderKind::SiteTabs)
+    }
+
     pub const fn interval_ms(self) -> i64 {
         match self {
             LiveFolderKind::PullRequests => 3 * 60_000,
             LiveFolderKind::Documents => 10 * 60_000,
+            LiveFolderKind::SiteTabs => i64::MAX,
         }
     }
 
@@ -90,13 +117,27 @@ impl LiveFolderKind {
         match self {
             LiveFolderKind::PullRequests => "Pull Requests",
             LiveFolderKind::Documents => "Documents",
+            LiveFolderKind::SiteTabs => "Site Tabs",
         }
     }
 
-    pub const fn default_source(self) -> LiveSourceId {
+    pub const fn default_source(self) -> Option<LiveSourceId> {
         match self {
-            LiveFolderKind::PullRequests => LiveSourceId::Github,
-            LiveFolderKind::Documents => LiveSourceId::Notion,
+            LiveFolderKind::PullRequests => Some(LiveSourceId::Github),
+            LiveFolderKind::Documents => Some(LiveSourceId::Notion),
+            LiveFolderKind::SiteTabs => None,
+        }
+    }
+
+    pub const fn sources(self) -> &'static [LiveSourceId] {
+        match self {
+            LiveFolderKind::PullRequests => &[LiveSourceId::Github, LiveSourceId::Bitbucket],
+            LiveFolderKind::Documents => &[
+                LiveSourceId::Notion,
+                LiveSourceId::Confluence,
+                LiveSourceId::Gdrive,
+            ],
+            LiveFolderKind::SiteTabs => &[],
         }
     }
 }
@@ -126,6 +167,15 @@ where
     D: serde::Deserializer<'de>,
 {
     Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
+fn readable_site<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Value::deserialize(deserializer)?
+        .as_str()
+        .and_then(site_tabs::canonical_site))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -163,6 +213,12 @@ pub struct LiveFolder {
     pub after: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Value>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "readable_site"
+    )]
+    pub site: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -566,6 +622,7 @@ pub fn folder_rows(
         })
         .collect(),
         LiveFolderKind::Documents => vec![("documents", None, items.iter().collect())],
+        LiveFolderKind::SiteTabs => vec![("tabs", None, items.iter().collect())],
     };
     let mut rows = Vec::new();
     for (section, title, members) in sections {
@@ -666,12 +723,40 @@ pub fn keep_dismissed_now(saved: &BTreeMap<String, i64>, now: i64) -> BTreeMap<S
 
 impl LiveState {
     pub fn from_saved(saved: Value, now: i64) -> LiveState {
-        let mut state: LiveState = serde_json::from_value(migrate(saved)).unwrap_or_default();
+        let mut state: LiveState =
+            serde_json::from_value(keep_readable_folders(migrate(saved))).unwrap_or_default();
         state.dismissed_now = keep_dismissed_now(&state.dismissed_now, now);
         state
             .folder_order
             .retain(|id| state.folders.contains_key(id));
+        let projected: Vec<String> = state
+            .folders
+            .values()
+            .filter(|f| !f.kind.fetches())
+            .map(|f| f.id.clone())
+            .collect();
+        for id in &projected {
+            state.forget_fetched(id);
+            if let Some(folder) = state.folders.get_mut(id) {
+                folder.sources.clear();
+            }
+        }
+        for folder in state.folders.values_mut() {
+            if folder.kind != LiveFolderKind::SiteTabs {
+                folder.site = None;
+            }
+        }
         state
+    }
+
+    fn forget_fetched(&mut self, id: &str) {
+        for map in [&mut self.items, &mut self.hidden, &mut self.repo_hidden] {
+            without(map, id);
+        }
+        for map in [&mut self.known, &mut self.unread, &mut self.completing] {
+            without(map, id);
+        }
+        without(&mut self.completed, id);
     }
 
     pub fn saved(&self) -> Value {
@@ -697,7 +782,11 @@ impl LiveState {
             name: kind.default_name().to_owned(),
             icon: None,
             collapsed: false,
-            sources: sources.unwrap_or_else(|| vec![kind.default_source()]),
+            sources: if kind.fetches() {
+                sources.unwrap_or_else(|| kind.default_source().into_iter().collect())
+            } else {
+                Vec::new()
+            },
             filters: LiveFilters::default(),
             group_stacks: true,
             show_completed: true,
@@ -707,6 +796,7 @@ impl LiveState {
             created_at: now,
             after: None,
             color: None,
+            site: None,
         };
         self.folders.insert(id.clone(), folder);
         self.folder_order.push(id.clone());
@@ -714,14 +804,38 @@ impl LiveState {
         id
     }
 
+    pub fn create_site_folder(
+        &mut self,
+        id: String,
+        profile_id: &str,
+        site: &str,
+        now: i64,
+    ) -> Option<String> {
+        let site = site_tabs::canonical_site(site)?;
+        let id = self.create_folder(id, profile_id, LiveFolderKind::SiteTabs, None, now);
+        if let Some(folder) = self.folders.get_mut(&id) {
+            folder.name.clone_from(&site);
+            folder.site = Some(site);
+        }
+        Some(id)
+    }
+
     pub fn update_folder(&mut self, id: &str, patch: impl FnOnce(&mut LiveFolder)) {
         if let Some(folder) = self.folders.get_mut(id) {
-            let (keep_id, keep_profile, keep_kind) =
-                (folder.id.clone(), folder.profile_id.clone(), folder.kind);
+            let (keep_id, keep_profile, keep_kind, keep_site) = (
+                folder.id.clone(),
+                folder.profile_id.clone(),
+                folder.kind,
+                folder.site.clone(),
+            );
             patch(folder);
             folder.id = keep_id;
             folder.profile_id = keep_profile;
             folder.kind = keep_kind;
+            folder.site = keep_site;
+            if !keep_kind.fetches() {
+                folder.sources.clear();
+            }
         }
     }
 
@@ -855,7 +969,7 @@ impl LiveState {
         quiet: &HashSet<String>,
         fetched_sources: &HashSet<LiveSourceId>,
     ) -> Vec<String> {
-        if !self.folders.contains_key(folder) {
+        if !self.folders.get(folder).is_some_and(|f| f.kind.fetches()) {
             return Vec::new();
         }
         let closed = |id: &str| gone.get(id).is_some_and(|s| s.ended());
@@ -1241,15 +1355,7 @@ impl LiveState {
     }
 
     pub fn connected_sources(&self, kind: LiveFolderKind) -> Vec<LiveSourceId> {
-        let wanted: &[LiveSourceId] = match kind {
-            LiveFolderKind::PullRequests => &[LiveSourceId::Github, LiveSourceId::Bitbucket],
-            LiveFolderKind::Documents => &[
-                LiveSourceId::Notion,
-                LiveSourceId::Confluence,
-                LiveSourceId::Gdrive,
-            ],
-        };
-        wanted
+        kind.sources()
             .iter()
             .copied()
             .filter(|s| self.accounts.contains_key(s))
@@ -1302,7 +1408,7 @@ impl LiveState {
     }
 
     pub fn due(&self, folder: &str, max_age: i64, now: i64) -> bool {
-        self.folders.contains_key(folder)
+        self.folders.get(folder).is_some_and(|f| f.kind.fetches())
             && self
                 .status
                 .get(folder)
@@ -1311,6 +1417,9 @@ impl LiveState {
     }
 
     pub fn status_text(&self, folder: &str, now: i64, paused_until: Option<i64>) -> String {
+        if let Some(f) = self.folders.get(folder).filter(|f| !f.kind.fetches()) {
+            return site_tabs::status(f.site.as_deref());
+        }
         let hidden = self.hidden.get(folder).map_or(0, Vec::len);
         let text = self.fetch_text(folder, now, paused_until);
         if hidden > 0 {
@@ -1375,6 +1484,13 @@ pub fn error_text(
     }
 }
 
+fn keep_readable_folders(mut saved: Value) -> Value {
+    if let Some(folders) = saved.get_mut("folders").and_then(Value::as_object_mut) {
+        folders.retain(|_, folder| serde_json::from_value::<LiveFolder>(folder.clone()).is_ok());
+    }
+    saved
+}
+
 fn migrate(mut saved: Value) -> Value {
     let version = saved.get("version").and_then(Value::as_u64).unwrap_or(0);
     if version < 2
@@ -1402,6 +1518,11 @@ pub enum LiveCommand {
         window: crate::WindowId,
         kind: LiveFolderKind,
         sources: Option<Vec<LiveSourceId>>,
+        name: Option<String>,
+    },
+    CreateSiteFolder {
+        window: crate::WindowId,
+        site: String,
         name: Option<String>,
     },
     RemoveFolder {
@@ -1603,13 +1724,20 @@ impl LiveState {
     }
 }
 
-pub fn folder_icon(folder: &LiveFolder) -> (&'static str, Option<String>) {
+pub fn folder_icon(folder: &LiveFolder) -> (String, Option<String>) {
+    if folder.kind == LiveFolderKind::SiteTabs {
+        return (
+            site_tabs::site_url(folder.site.as_deref().unwrap_or_default()),
+            folder.icon.clone(),
+        );
+    }
     let site = folder
         .sources
         .first()
         .copied()
         .unwrap_or(LiveSourceId::Github)
-        .site();
+        .site()
+        .to_owned();
     let icon = folder.icon.clone().or_else(|| {
         (folder.sources.len() > 1 && folder.kind == LiveFolderKind::Documents)
             .then(|| "symbol:doc.text".to_owned())

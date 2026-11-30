@@ -48,7 +48,7 @@ pub fn folder_name_prompt(title: &str, value: &str) -> TextPrompt {
     }
 }
 
-fn ask(
+pub(crate) fn ask(
     host: &Arc<dyn UiHost>,
     emit: &Emit,
     window_id: &WindowId,

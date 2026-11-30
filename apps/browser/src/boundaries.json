@@ -1453,9 +1453,10 @@
   {
    "id": "socket-family:live",
    "source": "socket",
-   "guard": "Native listener checks the peer UID and a 0600 socket; params checked against the method's JSON schema (socketSchema.schemaProblem); URLs through openableUrl; settings through socketSettingRules (D3: any same-user process is the owner)",
+   "guard": "Native listener checks the peer UID and a 0600 socket; params checked against the method's JSON schema (socketSchema.schemaProblem); URLs through openableUrl; settings through socketSettingRules (D3: any same-user process is the owner). Site Tabs stores a validated hostname. Opening a row rechecks the tab's site, profile and regular window.",
    "checks": [
-    "apps/browser/src/state/automation/socketSchema.ts#schemaProblem"
+    "apps/browser/src/state/automation/socketSchema.ts#schemaProblem",
+    "apps/browser/src/state/live/siteTabs.test.mjs#the socket creates, lists, opens and validates a siteTabs folder"
    ],
    "findings": [
     "D3"
@@ -3490,13 +3491,14 @@
   {
    "id": "rust-socket-area:live",
    "source": "socket",
-   "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against the old app's own schema (schema::schema_problem over old_catalog.json) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url",
+   "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against the old app's own schema (schema::schema_problem over old_catalog.json) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url. Site Tabs stores a validated hostname. Opening a row rechecks the tab's site, profile and regular window.",
    "checks": [
     "crates/ardia-app/src/control_protocol.rs#pub fn parse_request",
     "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
     "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
     "crates/ardia-app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
-    "crates/ardia-app/src/control_ops.rs#pub fn openable_url"
+    "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
+    "crates/ardia-app/src/live/tests.rs#a_site_tabs_folder_never_fetches_and_reveals_the_owning_window"
    ],
    "count": 11
   },

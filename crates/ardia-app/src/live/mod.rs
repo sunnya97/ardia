@@ -36,6 +36,8 @@ pub fn now_ms() -> i64 {
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 pub type MainWork = Box<dyn FnOnce(&LiveHub) + Send>;
 pub type MainRunner = Arc<dyn Fn(MainWork) + Send + Sync>;
+pub type WindowRaiser = Arc<dyn Fn(WindowId) + Send + Sync>;
+pub type ActionRunner = Arc<dyn Fn(Action) -> bool + Send + Sync>;
 
 enum Job {
     Refresh {
@@ -67,6 +69,8 @@ pub struct LiveHub {
     fetch_clock: AtomicU64,
     shared_fetches: Mutex<HashMap<FetchKey, (u64, Fetched)>>,
     main: Mutex<Option<MainRunner>>,
+    raiser: Mutex<Option<WindowRaiser>>,
+    actions: Mutex<Option<ActionRunner>>,
     last_saved: Mutex<Option<Value>>,
 }
 
@@ -118,12 +122,30 @@ impl LiveHub {
             fetch_clock: AtomicU64::new(0),
             shared_fetches: Mutex::new(HashMap::new()),
             main: Mutex::new(None),
+            raiser: Mutex::new(None),
+            actions: Mutex::new(None),
             last_saved: Mutex::new(None),
         })
     }
 
     pub fn set_main_runner(&self, runner: MainRunner) {
         *self.main.lock() = Some(runner);
+    }
+
+    pub fn set_window_raiser(&self, raiser: WindowRaiser) {
+        *self.raiser.lock() = Some(raiser);
+    }
+
+    pub fn set_action_runner(&self, runner: ActionRunner) {
+        *self.actions.lock() = Some(runner);
+    }
+
+    fn run_action(&self, store: &BrowserStore, action: Action) -> bool {
+        let runner = self.actions.lock().clone();
+        match runner {
+            Some(run) => run(action),
+            None => store.dispatch(action).is_ok(),
+        }
     }
 
     pub(crate) fn on_main(&self, work: MainWork) {
@@ -173,6 +195,9 @@ impl LiveHub {
     }
 
     fn ask_refresh(&self, folder: String, interactive: bool) {
+        if !self.fetches(&folder) {
+            return;
+        }
         let asked = self.fetch_clock.load(Ordering::Acquire);
         self.send(Job::Refresh {
             folder,
@@ -270,6 +295,13 @@ impl LiveHub {
             .status_text(folder, now, source.and_then(|s| self.paused_until(s)))
     }
 
+    fn fetches(&self, folder: &str) -> bool {
+        self.snapshot()
+            .folders
+            .get(folder)
+            .is_some_and(|f| f.kind.fetches())
+    }
+
     pub(crate) fn new_folder_id(&self) -> String {
         let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         format!("lf-{}-{}", radix36(now_ms() as u64), radix36(n))
@@ -290,6 +322,9 @@ impl LiveHub {
                 sources,
                 name,
             } => {
+                if !kind.fetches() {
+                    return;
+                }
                 let Some(profile) = self.window_profile(&window) else {
                     return;
                 };
@@ -304,6 +339,22 @@ impl LiveHub {
                     id
                 });
                 self.ask_refresh(id, true);
+            }
+            LiveCommand::CreateSiteFolder { window, site, name } => {
+                let Some(profile) = self.window_profile(&window) else {
+                    return;
+                };
+                let id = self.new_folder_id();
+                let made = self.update(true, |s| {
+                    let id = s.create_site_folder(id, &profile, &site, now)?;
+                    if let Some(name) = name {
+                        s.update_folder(&id, |f| f.name = name);
+                    }
+                    Some(id)
+                });
+                if made.is_some() {
+                    ardia_telemetry::counts::count("live_site_tabs_folders_created");
+                }
             }
             LiveCommand::RemoveFolder { folder } => {
                 self.close_folder_tabs(&folder);
@@ -588,6 +639,9 @@ impl LiveHub {
         let Some(folder) = before.folders.get(folder_id).cloned() else {
             return;
         };
+        if !folder.kind.fetches() {
+            return;
+        }
         let Some(transport) = self.transport.as_deref() else {
             return;
         };
@@ -769,11 +823,64 @@ impl LiveHub {
         }
     }
 
+    pub fn reveal_site_tab(&self, folder: &str, tab: &str) -> Option<(TabId, WindowId)> {
+        let store = self.store.as_ref()?;
+        let folder = self
+            .snapshot()
+            .folders
+            .get(folder)
+            .filter(|f| !f.kind.fetches())
+            .cloned()?;
+        let profile = folder.profile_id.clone();
+        let state = store.snapshot();
+        let found = ardia_state::live::site_tabs::find_in(&state, &folder, tab)?;
+        let shows_other_profile = state
+            .window(found.window.as_str())
+            .is_some_and(|w| w.profile_id.as_str() != profile);
+        if shows_other_profile {
+            self.run_action(
+                store,
+                Action::SwitchProfile {
+                    window: found.window.clone(),
+                    profile: ardia_state::ProfileId::new(&profile),
+                },
+            );
+        }
+        let shown = ardia_state::live::site_tabs::shown_on_activation(&store.snapshot(), &found);
+        let activated = self.run_action(
+            store,
+            Action::ActivateTab {
+                tab: found.tab.clone(),
+            },
+        );
+        if !activated {
+            return None;
+        }
+        if store.snapshot().focus_order.first() != Some(&shown.window) {
+            self.run_action(
+                store,
+                Action::FocusWindow {
+                    window: shown.window.clone(),
+                },
+            );
+        }
+        let raiser = self.raiser.lock().clone();
+        if let Some(raise) = raiser {
+            raise(shown.window.clone());
+        }
+        ardia_telemetry::counts::count("live_site_tabs_activations");
+        Some((shown.tab, shown.window))
+    }
+
     fn open_item(&self, window: &WindowId, folder: &str, item_id: &str, background: bool) {
         let Some(store) = &self.store else {
             return;
         };
         let live = self.snapshot();
+        if live.folders.get(folder).is_some_and(|f| !f.kind.fetches()) {
+            self.reveal_site_tab(folder, item_id);
+            return;
+        }
         let Some(item) = live.folder_item(folder, item_id).cloned() else {
             return;
         };
@@ -1119,6 +1226,17 @@ impl crate::coordinator::AppCoordinator {
                         work(hub);
                     }
                 });
+            }
+        }));
+        let act = self.weak();
+        created.set_action_runner(Arc::new(move |action: Action| {
+            act.upgrade()
+                .is_some_and(|coordinator| coordinator.dispatch_action(action).is_ok())
+        }));
+        let raise = self.weak();
+        created.set_window_raiser(Arc::new(move |window: WindowId| {
+            if let Some(coordinator) = raise.upgrade() {
+                coordinator.effect(crate::coordinator::ShellEffect::FocusWindow { window });
             }
         }));
         let signal = self.weak();

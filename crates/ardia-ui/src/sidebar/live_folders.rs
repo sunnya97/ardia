@@ -33,9 +33,10 @@ use crate::sidebar::row_look;
 use crate::sidebar::tab_row::{row_id, tab_row};
 use crate::window::chrome::Chrome;
 use rows::{
-    Completion, Folder, FolderData, Item, Note, PrBadge, Row, active_live_tab, entry_anchor,
-    folder_note, folder_rows, item_tab, keep_key, place_live, pr_badge, service_icon,
-    stack_tab_open, status_text, strays, updating,
+    Completion, Folder, FolderData, FolderKind, Item, Note, PrBadge, Row, SiteTabRow,
+    active_live_tab, entry_anchor, folder_note, folder_rows, item_tab, keep_key, place_live,
+    pr_badge, service_icon, site_tab_key, site_tab_page, stack_tab_open, status_text, strays,
+    updating,
 };
 
 pub const PAD: f32 = 2.0;
@@ -251,6 +252,11 @@ pub fn live_folder_icon(c: &Chrome, folder: &Folder, open: bool) -> AnyElement {
             folder.color,
             open,
         );
+    }
+    if folder.kind == FolderKind::SiteTabs {
+        let own = folder.icon.as_deref().unwrap_or("symbol:globe");
+        let favicon = c.resolve_favicon(favicon_of("", None, Some(own), ""), &c.window.profile_id);
+        return render_favicon(&favicon, c.look.icon_points(sidebar::ROW_FAVICON), c.p);
     }
     let (site, own) = service_icon(folder);
     let favicon = c.resolve_page_favicon(
@@ -737,6 +743,96 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
     }
 }
 
+fn site_tab_row(x: &Ctx, row: &SiteTabRow) -> AnyElement {
+    let c = x.c;
+    let folder = x.folder.id.clone();
+    let active = c.is_active(&row.tab);
+    let fill = row_look::row_fill(c, active, false);
+    let title_color = row_look::title_color(c, active);
+    let hover_key = format!("live-sitetab:{folder}:{}", row.tab);
+    let favicon = match c.state.tab(row.tab.as_str()) {
+        Some(tab) => crate::primitives::favicon::tab_favicon_of(tab),
+        None => favicon_of(
+            &row.url,
+            row.favicon.as_deref(),
+            row.custom_icon.as_deref(),
+            "",
+        ),
+    };
+    let icon = render_favicon(
+        &c.resolve_favicon(favicon, &x.folder.profile_id),
+        c.look.icon_points(sidebar::ROW_FAVICON),
+        c.p,
+    );
+    let open = send(
+        x.sink,
+        LiveCommand::OpenItem {
+            folder: folder.clone(),
+            item: row.tab.as_str().to_owned(),
+            background: false,
+        },
+    );
+    let menu = {
+        let sink = Rc::clone(x.sink);
+        let folder = folder.clone();
+        let tab = row.tab.clone();
+        move |event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            sink(
+                LiveCommand::ItemMenu {
+                    folder: folder.clone(),
+                    item: tab.as_str().to_owned(),
+                    tab: Some(tab.clone()),
+                    at: event.position,
+                },
+                window,
+                cx,
+            );
+        }
+    };
+    let tip = if row.url.is_empty() {
+        row.title.clone()
+    } else {
+        format!("{}\n{}", row.title, row.url)
+    };
+    div()
+        .id(row_id("live-sitetab-row", &hover_key))
+        .debug_selector(|| "live-sitetab-row".into())
+        .a11y_button(row.title.clone())
+        .aria_selected(active)
+        .relative()
+        .flex_none()
+        .h(px(sidebar::row_height()))
+        .pl(px(sidebar::ROW_CONTENT_LEFT))
+        .pr(px(sidebar::ROW_TRAILING))
+        .rounded(px(row_look::chrome_radius()))
+        .flex()
+        .items_center()
+        .gap(px(sidebar::DIA_ROW_TITLE_GAP))
+        .when_some(fill.rest, |this, f| this.bg(f))
+        .when_some(fill.border, |this, hairline| {
+            this.child(crate::sidebar::tab_row::row_hairline(hairline))
+        })
+        .when(fill.glow, |this| {
+            this.child(crate::primitives::outer_glow::outer_glow(
+                px(row_look::chrome_radius()),
+                row_look::selected_glow(c),
+            ))
+        })
+        .when_some(fill.hover, |this, f| this.hover(move |s| s.bg(f)))
+        .when_some(fill.pressed, |this, f| this.active(move |s| s.bg(f)))
+        .tooltip(crate::primitives::controls::tooltip(tip.into(), c.p))
+        .on_click(open)
+        .on_mouse_down(MouseButton::Right, menu)
+        .child(icon)
+        .child(fade_label(
+            SharedString::from(row.title.clone()),
+            title_color,
+            row_look::title_size(c),
+        ))
+        .into_any_element()
+}
+
 fn section_title(c: &Chrome, title: &str) -> AnyElement {
     div()
         .flex_none()
@@ -1010,13 +1106,18 @@ fn header(x: &Ctx) -> AnyElement {
     let folder = x.folder;
     let collapsed = folder.collapsed;
     let status = x.data.status.as_ref();
-    let busy = updating(status);
-    let tip = status_text(status, x.data.hidden.len(), now_millis());
+    let projected = folder.kind == FolderKind::SiteTabs;
+    let busy = !projected && updating(status);
+    let tip = if projected {
+        ardia_state::live::site_tabs::status(folder.site.as_deref())
+    } else {
+        status_text(status, x.data.hidden.len(), now_millis())
+    };
     let refresh = LiveCommand::Refresh {
         folder: folder.id.clone(),
     };
     let key = GroupId::new(format!("live-header:{}", folder.id));
-    let error = status.and_then(|s| s.error);
+    let error = status.and_then(|s| s.error).filter(|_| !projected);
     let slot: AnyElement = if busy {
         div()
             .id(SharedString::from(format!("live-spinner:{}", folder.id)))
@@ -1040,7 +1141,7 @@ fn header(x: &Ctx) -> AnyElement {
                     this.child(dot(7., p.accent))
                 })
                 .when(collapsed, |this| {
-                    this.child(badge(x.data.items.len().to_string(), c.p))
+                    this.child(badge(x.data.count(folder.kind).to_string(), c.p))
                 })
                 .when_some(error, |this, (kind, source)| {
                     this.child(
@@ -1065,24 +1166,26 @@ fn header(x: &Ctx) -> AnyElement {
                 })
                 .into_any_element()
         });
-        let over = IconButton::new(row_id("live-refresh", &folder.id), Icon::Reload, c.p)
-            .glyph(10.)
-            .square(SLOT, 6.)
-            .color(p.icon)
-            .fills(p.toolbar_hover, p.toolbar_pressed)
-            .tooltip(tip, c.p)
-            .on_click({
-                let sink = Rc::clone(x.sink);
-                move |_, w, cx| {
-                    cx.stop_propagation();
-                    sink(refresh.clone(), w, cx);
-                }
-            })
-            .into_any_element();
+        let over = (!projected).then(|| {
+            IconButton::new(row_id("live-refresh", &folder.id), Icon::Reload, c.p)
+                .glyph(10.)
+                .square(SLOT, 6.)
+                .color(p.icon)
+                .fills(p.toolbar_hover, p.toolbar_pressed)
+                .tooltip(tip, c.p)
+                .on_click({
+                    let sink = Rc::clone(x.sink);
+                    move |_, w, cx| {
+                        cx.stop_propagation();
+                        sink(refresh.clone(), w, cx);
+                    }
+                })
+                .into_any_element()
+        });
         HoverSwap {
             key: key.clone(),
             rest,
-            over: Some(over),
+            over,
         }
         .into_any_element()
     };
@@ -1193,6 +1296,9 @@ pub fn live_folder_block(
         view,
         hidden_and_items: (data.hidden.clone(), item_ids),
     };
+    if folder.kind == FolderKind::SiteTabs {
+        return site_tabs_block(&x);
+    }
     let (hidden, items) = &x.hidden_and_items;
     let rows = folder_rows(folder, &data.items, &data.show_all);
     let stray_ids = strays(&x.view, &folder.id, items, hidden);
@@ -1261,7 +1367,13 @@ pub fn live_folder_block(
     ) {
         push("completed".into(), footer, COMPLETED_HEIGHT);
     }
-    let (fill, stroke, at_rest) = group_surface(folder.color, (c.p.group_box, c.p.group_stroke));
+    folder_box(&x, members)
+}
+
+fn folder_box(x: &Ctx, members: Vec<FoldMember>) -> AnyElement {
+    let folder = x.folder;
+    let (fill, stroke, at_rest) =
+        group_surface(folder.color, (x.c.p.group_box, x.c.p.group_stroke));
     GroupBlock {
         id: GroupId::new(format!("livefolder|{}", folder.id)),
         ancestors: Vec::new(),
@@ -1269,7 +1381,7 @@ pub fn live_folder_block(
         fill,
         stroke,
         at_rest,
-        header: header(&x),
+        header: header(x),
         members,
         first_gap: [0.0, 0.0],
         fold_sides: (BOX_PAD, BOX_PAD),
@@ -1277,6 +1389,39 @@ pub fn live_folder_block(
         pad_y: sidebar::GROUP_BORDER,
     }
     .into_any_element()
+}
+
+fn site_tabs_block(x: &Ctx) -> AnyElement {
+    let (folder, data) = (x.folder, x.data);
+    let rows::SiteTabPage { shown, more, keep } = site_tab_page(
+        &data.site_tabs,
+        folder.collapsed,
+        data.show_all.contains(&rows::Section::Tabs),
+        x.c.active.map(|t| t.as_ref()),
+    );
+    let mut members: Vec<FoldMember> = shown
+        .iter()
+        .map(|row| FoldMember {
+            kept: keep.as_deref() == Some(site_tab_key(&row.tab).as_str()),
+            element: site_tab_row(x, row),
+            height: sidebar::row_height(),
+        })
+        .collect();
+    if members.is_empty() {
+        members.push(FoldMember {
+            element: note_row(x, &folder_note(folder, data)),
+            height: NOTE_HEIGHT,
+            kept: false,
+        });
+    }
+    if more > 0 {
+        members.push(FoldMember {
+            element: more_row(x, rows::Section::Tabs, more),
+            height: MORE_HEIGHT,
+            kept: false,
+        });
+    }
+    folder_box(x, members)
 }
 
 #[derive(Clone, Default)]
@@ -1304,6 +1449,33 @@ pub fn has_folders(profile: &ardia_state::ProfileId) -> bool {
             .iter()
             .any(|(f, _)| &f.profile_id == profile)
     })
+}
+
+pub fn site_folders() -> Vec<(ardia_state::ProfileId, String)> {
+    FEED.with(|cell| {
+        cell.borrow()
+            .folders
+            .iter()
+            .filter(|(f, _)| f.kind == FolderKind::SiteTabs)
+            .filter_map(|(f, _)| Some((f.profile_id.clone(), f.site.clone()?)))
+            .collect()
+    })
+}
+
+#[cfg(test)]
+pub fn published(folder: &str) -> Option<(Folder, FolderData)> {
+    FEED.with(|cell| {
+        cell.borrow()
+            .folders
+            .iter()
+            .find(|(f, _)| f.id == folder)
+            .cloned()
+    })
+}
+
+#[cfg(test)]
+pub fn published_site_tabs(folder: &str) -> Option<Vec<SiteTabRow>> {
+    published(folder).map(|(_, data)| data.site_tabs)
 }
 
 fn feed_generation() -> u64 {
@@ -1335,11 +1507,16 @@ pub fn pinned_list(
     let kept = |slot: usize| match active {
         None => false,
         Some(tab) if slot < pinned.len() => pinned[slot].tab_ids().contains(&tab.id),
-        Some(tab) => tab.live_item.as_ref().is_some_and(|live| {
-            feed.folders
-                .get(usize::MAX - slot)
-                .is_some_and(|(folder, _)| folder.id == live.folder_id)
-        }),
+        Some(tab) => feed
+            .folders
+            .get(usize::MAX - slot)
+            .is_some_and(|(folder, data)| match folder.kind {
+                FolderKind::SiteTabs => data.site_tabs.iter().any(|row| row.tab == tab.id),
+                _ => tab
+                    .live_item
+                    .as_ref()
+                    .is_some_and(|live| folder.id == live.folder_id),
+            }),
     };
     let slots: Vec<usize> = place_live(entries, &shown)
         .into_iter()
@@ -1559,6 +1736,273 @@ mod ui_tests {
             vec![first.window.clone()],
             "a click in the first window opens the item in the first window"
         );
+        publish(LiveFeed::default());
+    }
+
+    fn ask_for_site_tabs(browser: &Browser, cx: &mut TestAppContext, answers: Vec<Option<&str>>) {
+        browser.host.take_calls();
+        browser
+            .host
+            .queue_prompt_answers(answers.into_iter().map(|a| a.map(str::to_owned)).collect());
+        browser
+            .host
+            .set_menu_pick(Some(Some("live:siteTabs".into())));
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.handle(
+                    crate::msg::Msg::Menu(Some((
+                        crate::msg::MenuTarget::NewTab,
+                        gpui::point(gpui::px(60.), gpui::px(80.)),
+                    ))),
+                    window,
+                    cx,
+                )
+            })
+            .expect("open the sidebar menu");
+        cx.run_until_parked();
+        browser.host.set_menu_pick(None);
+    }
+
+    fn prompts_and_creates(
+        browser: &Browser,
+    ) -> (
+        Vec<crate::host::TextPrompt>,
+        Vec<ardia_state::live::LiveCommand>,
+    ) {
+        let mut prompts = Vec::new();
+        let mut creates = Vec::new();
+        for call in browser.host.calls() {
+            match call {
+                crate::mock::HostCall::Prompt(p) => prompts.push(p),
+                crate::mock::HostCall::Live(
+                    c @ ardia_state::live::LiveCommand::CreateSiteFolder { .. },
+                ) => creates.push(c),
+                _ => {}
+            }
+        }
+        (prompts, creates)
+    }
+
+    #[gpui::test]
+    fn site_tabs_asks_for_a_site_prefilled_from_the_active_tab_and_asks_again_when_invalid(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::live::site_prompt::{HINT, INVALID, TITLE};
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://Docs.Example.com/guide?utm_source=y");
+        ask_for_site_tabs(
+            &browser,
+            cx,
+            vec![Some("not a site"), Some("https://Example.com/path")],
+        );
+        let (prompts, creates) = prompts_and_creates(&browser);
+        let asked: Vec<(&str, &str, &str)> = prompts
+            .iter()
+            .map(|p| (p.title.as_str(), p.message.as_str(), p.value.as_str()))
+            .collect();
+        assert_eq!(
+            asked,
+            vec![
+                (TITLE, HINT, "docs.example.com"),
+                (TITLE, INVALID, "not a site"),
+            ]
+        );
+        assert_eq!(prompts[0].placeholder, "example.com");
+        assert_eq!(prompts[0].confirm, "Create");
+        assert_eq!(
+            creates,
+            vec![ardia_state::live::LiveCommand::CreateSiteFolder {
+                window: browser.window.clone(),
+                site: "example.com".into(),
+                name: None,
+            }]
+        );
+
+        ask_for_site_tabs(&browser, cx, vec![None]);
+        let (prompts, creates) = prompts_and_creates(&browser);
+        assert_eq!(prompts.len(), 1, "cancel asks once");
+        assert!(creates.is_empty(), "cancel creates nothing");
+
+        browser.new_tab(cx, "ardia://newtab");
+        ask_for_site_tabs(&browser, cx, vec![None]);
+        let (prompts, _) = prompts_and_creates(&browser);
+        assert_eq!(prompts[0].value, "", "a non-web tab leaves the field blank");
+    }
+
+    #[gpui::test]
+    fn live_folder_changes_reach_an_idle_sidebar_and_a_folded_folder_keeps_its_active_tab(
+        cx: &mut TestAppContext,
+    ) {
+        use ardia_state::live::LiveState;
+        let browser = Browser::open(cx);
+        let profile = browser
+            .state()
+            .window(browser.window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        let tabs: Vec<TabId> = (0..=rows::PAGE_SIZE)
+            .map(|n| browser.new_tab(cx, &format!("https://example.com/{n}")))
+            .collect();
+        let last = tabs.last().cloned().expect("tabs");
+        browser.act(cx, Action::ActivateTab { tab: last.clone() });
+        let mut live = LiveState::default();
+        let folder = live
+            .create_site_folder("lf-idle".into(), profile.as_str(), "example.com", 0)
+            .expect("a site folder");
+
+        browser.host.set_live(live.clone());
+        cx.run_until_parked();
+        assert_eq!(
+            published_site_tabs(&folder).map(|rows| rows.len()),
+            Some(tabs.len()),
+            "a new folder reaches the sidebar from the live hub's signal alone"
+        );
+
+        live.update_folder(&folder, |f| f.name = "Reading".into());
+        browser.host.set_live(live.clone());
+        cx.run_until_parked();
+        assert_eq!(
+            published(&folder).map(|(f, _)| f.name),
+            Some("Reading".to_owned())
+        );
+
+        live.update_folder(&folder, |f| f.collapsed = true);
+        browser.host.set_live(live.clone());
+        cx.run_until_parked();
+        assert!(
+            browser.bounds(cx, "live-sitetab-row").is_some(),
+            "the active tab past the first page stays in the folded folder"
+        );
+
+        browser.host.set_live(LiveState::default());
+        cx.run_until_parked();
+        assert!(published(&folder).is_none(), "a deleted folder leaves");
+        assert!(browser.bounds(cx, "live-sitetab-row").is_none());
+        publish(LiveFeed::default());
+    }
+
+    #[gpui::test]
+    fn a_site_tabs_folder_follows_open_tabs_across_windows_and_reveals_on_click(
+        cx: &mut TestAppContext,
+    ) {
+        use ardia_state::live::LiveState;
+        let browser = Browser::open(cx);
+        let profile = browser
+            .state()
+            .window(browser.window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        let mut live = LiveState::default();
+        let folder = live
+            .create_site_folder("lf-s".into(), profile.as_str(), "example.com", 0)
+            .expect("a site folder");
+        live.update_folder(&folder, |f| f.name = "Reading".into());
+        browser.host.set_live(live);
+        browser.redraw(cx);
+        assert_eq!(published_site_tabs(&folder), Some(Vec::new()));
+        assert!(browser.bounds(cx, "live-sitetab-row").is_none());
+
+        let home = browser.new_tab(cx, "https://example.com/home");
+        let twin = browser.new_tab(cx, "https://example.com/home");
+        browser.new_tab(cx, "https://example.com.evil.test/home");
+        browser.new_tab(cx, "https://notexample.com/");
+        let other = browser
+            .host
+            .open_window(
+                ardia_state::windows::WindowKind::Main,
+                Some("https://docs.example.com/someone"),
+            )
+            .expect("a second window");
+        let far = browser
+            .state()
+            .window(other.as_str())
+            .and_then(|w| w.tab_ids.first().cloned())
+            .expect("its tab");
+        browser
+            .host
+            .open_window(
+                ardia_state::windows::WindowKind::Incognito,
+                Some("https://example.com/private"),
+            )
+            .expect("a private window");
+        browser.redraw(cx);
+        let ids = |rows: Option<Vec<SiteTabRow>>| -> Vec<TabId> {
+            rows.unwrap_or_default()
+                .into_iter()
+                .map(|r| r.tab)
+                .collect()
+        };
+        assert_eq!(
+            ids(published_site_tabs(&folder)),
+            vec![home.clone(), twin.clone(), far.clone()]
+        );
+        assert!(browser.bounds(cx, "live-sitetab-row").is_some());
+
+        browser.host.take_calls();
+        browser.click(cx, "live-sitetab-row");
+        let calls = browser.host.calls();
+        let opened: Vec<_> = calls
+            .iter()
+            .filter_map(|call| match call {
+                crate::mock::HostCall::Live(ardia_state::live::LiveCommand::OpenItem {
+                    folder: f,
+                    item,
+                    ..
+                }) => Some((f.clone(), item.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, vec![(folder.clone(), home.as_str().to_owned())]);
+        assert!(
+            !calls.iter().any(|call| matches!(
+                call,
+                crate::mock::HostCall::Live(ardia_state::live::LiveCommand::Refresh { .. })
+            )),
+            "a site tabs folder never fetches"
+        );
+
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: far.clone(),
+                update: ardia_state::PageUpdate {
+                    title: Some("Someone".into()),
+                    ..ardia_state::PageUpdate::default()
+                },
+            },
+        );
+        let titles: Vec<String> = published_site_tabs(&folder)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.title)
+            .collect();
+        assert!(
+            titles.contains(&"Someone".to_owned()),
+            "a retitle in another window reaches this sidebar without a redraw of that window: {titles:?}"
+        );
+
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: home.clone(),
+                update: ardia_state::PageUpdate {
+                    url: Some("https://other.test/".into()),
+                    ..ardia_state::PageUpdate::default()
+                },
+            },
+        );
+        browser.act(
+            cx,
+            Action::CloseTabs {
+                tabs: vec![far.clone()],
+                last_closes_window: false,
+            },
+        );
+        browser.redraw(cx);
+        assert_eq!(ids(published_site_tabs(&folder)), vec![twin.clone()]);
         publish(LiveFeed::default());
     }
 }

@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use ardia_state::TabId;
 use ardia_state::groups::GroupColor;
+use ardia_state::live::site_tabs;
 use ardia_state::model::LiveItem as TabLiveItem;
 use ardia_state::tabs::Tab;
+use ardia_state::{BrowserState, TabId, WindowId};
 
 pub const PAGE_SIZE: usize = 8;
 pub const COMPLETION_MS: u64 = 2600;
@@ -43,6 +44,7 @@ impl LiveSource {
 pub enum FolderKind {
     PullRequests,
     Documents,
+    SiteTabs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,6 +53,7 @@ pub enum Section {
     Review,
     Team,
     Documents,
+    Tabs,
 }
 
 impl Section {
@@ -60,6 +63,7 @@ impl Section {
             Section::Review => "review",
             Section::Team => "team",
             Section::Documents => "documents",
+            Section::Tabs => "tabs",
         }
     }
 
@@ -67,7 +71,7 @@ impl Section {
         match self {
             Section::Review => Some("Review Requests"),
             Section::Team => Some("Team Review Requests"),
-            Section::Authored | Section::Documents => None,
+            Section::Authored | Section::Documents | Section::Tabs => None,
         }
     }
 }
@@ -175,9 +179,62 @@ pub struct Folder {
     pub icon: Option<String>,
     pub color: Option<GroupColor>,
     pub kind: FolderKind,
+    pub site: Option<String>,
     pub sources: Vec<LiveSource>,
     pub collapsed: bool,
     pub group_stacks: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteTabRow {
+    pub tab: TabId,
+    pub window: WindowId,
+    pub title: String,
+    pub url: String,
+    pub favicon: Option<String>,
+    pub custom_icon: Option<String>,
+}
+
+pub fn site_tab_rows(state: &BrowserState, profile: &str, site: &str) -> Vec<SiteTabRow> {
+    site_tabs::site_tabs(state, profile, site)
+        .into_iter()
+        .filter_map(|x| state.tab(x.tab.as_str()))
+        .map(|t| SiteTabRow {
+            tab: t.id.clone(),
+            window: t.window_id.clone(),
+            title: t.label(),
+            url: t.url.clone(),
+            favicon: t.favicon.clone(),
+            custom_icon: t.custom_icon.clone(),
+        })
+        .collect()
+}
+
+pub fn site_tab_key(tab: &TabId) -> String {
+    format!("sitetab:{tab}")
+}
+
+pub struct SiteTabPage<'a> {
+    pub shown: &'a [SiteTabRow],
+    pub more: usize,
+    pub keep: Option<String>,
+}
+
+pub fn site_tab_page<'a>(
+    rows: &'a [SiteTabRow],
+    collapsed: bool,
+    show_all: bool,
+    active: Option<&Tab>,
+) -> SiteTabPage<'a> {
+    let (shown, more) = if collapsed || show_all || rows.len() <= PAGE_SIZE {
+        (rows, 0)
+    } else {
+        (&rows[..PAGE_SIZE], rows.len() - PAGE_SIZE)
+    };
+    let keep = active
+        .filter(|tab| collapsed && shown.iter().any(|r| r.tab == tab.id))
+        .map(|tab| site_tab_key(&tab.id));
+    SiteTabPage { shown, more, keep }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -191,6 +248,17 @@ pub struct FolderData {
     pub completed_shown: usize,
     pub completed: Vec<crate::sidebar::completed_footer::CompletedRow>,
     pub status: Option<Status>,
+    pub site_tabs: Vec<SiteTabRow>,
+}
+
+impl FolderData {
+    pub fn count(&self, kind: FolderKind) -> usize {
+        if kind == FolderKind::SiteTabs {
+            self.site_tabs.len()
+        } else {
+            self.items.len()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -226,13 +294,15 @@ pub fn folder_rows(folder: &Folder, items: &[Item], show_all: &HashSet<Section>)
     let sections: Vec<Section> = match folder.kind {
         FolderKind::PullRequests => vec![Section::Authored, Section::Review, Section::Team],
         FolderKind::Documents => vec![Section::Documents],
+        FolderKind::SiteTabs => vec![Section::Tabs],
     };
     let mut rows = Vec::new();
     for section in sections {
         let members: Vec<&Item> = items
             .iter()
             .filter(|it| {
-                section == Section::Documents || it.section.unwrap_or(Section::Authored) == section
+                matches!(section, Section::Documents | Section::Tabs)
+                    || it.section.unwrap_or(Section::Authored) == section
             })
             .collect();
         if members.is_empty() {
@@ -423,7 +493,7 @@ pub enum Note {
     Loading,
     Error(String),
     Hidden(usize),
-    Empty(&'static str),
+    Empty(String),
 }
 
 impl Note {
@@ -432,12 +502,15 @@ impl Note {
             Note::Loading => "Loading…".to_owned(),
             Note::Error(text) => text.clone(),
             Note::Hidden(n) => format!("{n} hidden until you refresh"),
-            Note::Empty(text) => (*text).to_owned(),
+            Note::Empty(text) => text.clone(),
         }
     }
 }
 
 pub fn folder_note(folder: &Folder, data: &FolderData) -> Note {
+    if folder.kind == FolderKind::SiteTabs {
+        return Note::Empty(site_tabs::empty(folder.site.as_deref()));
+    }
     match data.status {
         None => Note::Loading,
         Some(st)
@@ -451,11 +524,14 @@ pub fn folder_note(folder: &Folder, data: &FolderData) -> Note {
             ..
         }) => Note::Error(error_text(kind, source)),
         _ if !data.hidden.is_empty() => Note::Hidden(data.hidden.len()),
-        _ => Note::Empty(if folder.kind == FolderKind::PullRequests {
-            "No open pull requests"
-        } else {
-            "No recent documents"
-        }),
+        _ => Note::Empty(
+            if folder.kind == FolderKind::PullRequests {
+                "No open pull requests"
+            } else {
+                "No recent documents"
+            }
+            .to_owned(),
+        ),
     }
 }
 
@@ -567,6 +643,7 @@ pub mod fixtures {
             icon: None,
             color: None,
             kind,
+            site: None,
             sources: vec![LiveSource::Github],
             collapsed: false,
             group_stacks: true,
@@ -578,6 +655,72 @@ pub mod fixtures {
 mod tests {
     use super::fixtures::*;
     use super::*;
+
+    fn site_row(n: usize) -> SiteTabRow {
+        SiteTabRow {
+            tab: TabId::new(format!("t{n}")),
+            window: WindowId::new("w"),
+            title: format!("T{n}"),
+            url: format!("https://example.com/{n}"),
+            favicon: None,
+            custom_icon: None,
+        }
+    }
+
+    #[test]
+    fn a_collapsed_site_tabs_folder_keeps_an_active_tab_past_the_first_page() {
+        let rows: Vec<SiteTabRow> = (0..PAGE_SIZE + 2).map(site_row).collect();
+        let last = rows.last().expect("rows").tab.clone();
+        let tab = |id: TabId| {
+            Tab::new(
+                id,
+                WindowId::new("w"),
+                ardia_state::ProfileId::default_profile(),
+                "https://example.com/",
+                0,
+            )
+        };
+        let active = tab(last.clone());
+        let open = site_tab_page(&rows, false, false, Some(&active));
+        assert_eq!(
+            (open.shown.len(), open.more, open.keep),
+            (PAGE_SIZE, 2, None)
+        );
+        let folded = site_tab_page(&rows, true, false, Some(&active));
+        assert_eq!(folded.more, 0);
+        assert_eq!(folded.keep, Some(site_tab_key(&last)));
+        assert!(folded.shown.iter().any(|r| r.tab == last));
+        let elsewhere = tab(TabId::new("other"));
+        assert_eq!(
+            site_tab_page(&rows, true, false, Some(&elsewhere)).keep,
+            None
+        );
+        assert_eq!(
+            site_tab_page(&rows, false, true, None).shown.len(),
+            rows.len()
+        );
+    }
+
+    #[test]
+    fn a_renamed_site_tabs_folder_still_names_its_site_and_counts_its_tabs() {
+        let mut f = folder(FolderKind::SiteTabs);
+        f.name = "Reading".into();
+        f.site = Some("example.com".into());
+        let mut data = FolderData {
+            status: Some(Status {
+                state: FetchState::Initializing,
+                last_fetch: None,
+                error: None,
+            }),
+            ..FolderData::default()
+        };
+        assert_eq!(
+            folder_note(&f, &data).text(),
+            "Tabs you open on example.com show up here"
+        );
+        data.site_tabs = vec![site_row(0)];
+        assert_eq!(data.count(FolderKind::SiteTabs), 1);
+    }
 
     #[test]
     fn rows_page_at_eight_and_title_review_sections() {

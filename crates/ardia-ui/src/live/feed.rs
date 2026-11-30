@@ -2,12 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use ardia_state::live::site_tabs;
 use ardia_state::live::{
     CheckState as StateCheck, CompletionState, FolderState, LiveCommand as StateCommand,
     LiveErrorKind, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId, LiveState,
     Mergeable as StateMergeable, PullRequestSection, ReviewState,
 };
-use ardia_state::{ProfileId, WindowId};
+use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 
 use crate::host::UiHost;
 use crate::msg::Msg;
@@ -15,7 +16,7 @@ use crate::settings::rows::Pane;
 use crate::sidebar::completed_footer::CompletedRow;
 use crate::sidebar::live_folders::rows::{
     CheckState, Completion, ErrorKind, FetchState, Folder, FolderData, FolderKind, Item,
-    LiveSource, Mergeable, PullRequest, Review, Section, Stack, Status,
+    LiveSource, Mergeable, PullRequest, Review, Section, SiteTabRow, Stack, Status, site_tab_rows,
 };
 use crate::sidebar::live_folders::{LiveCommand, LiveFeed, LiveSink, publish};
 
@@ -32,6 +33,7 @@ pub fn source(id: LiveSourceId) -> LiveSource {
 fn section(section: Option<PullRequestSection>, kind: LiveFolderKind) -> Option<Section> {
     match (kind, section) {
         (LiveFolderKind::Documents, _) => Some(Section::Documents),
+        (LiveFolderKind::SiteTabs, _) => Some(Section::Tabs),
         (_, Some(PullRequestSection::Review)) => Some(Section::Review),
         (_, Some(PullRequestSection::Team)) => Some(Section::Team),
         _ => Some(Section::Authored),
@@ -98,7 +100,9 @@ pub fn folder(f: &LiveFolder) -> Folder {
         kind: match f.kind {
             LiveFolderKind::PullRequests => FolderKind::PullRequests,
             LiveFolderKind::Documents => FolderKind::Documents,
+            LiveFolderKind::SiteTabs => FolderKind::SiteTabs,
         },
+        site: f.site.clone(),
         sources: f.sources.iter().map(|s| source(*s)).collect(),
         collapsed: f.collapsed,
         group_stacks: f.group_stacks,
@@ -183,6 +187,7 @@ pub fn folder_data(live: &LiveState, f: &LiveFolder, paused_minutes: Option<i64>
             Section::Review,
             Section::Team,
             Section::Documents,
+            Section::Tabs,
         ]
         .into_iter()
         .filter(|s| {
@@ -212,6 +217,7 @@ pub fn folder_data(live: &LiveState, f: &LiveFolder, paused_minutes: Option<i64>
         completed_shown: completed.len(),
         completed,
         status,
+        site_tabs: Vec::new(),
     }
 }
 
@@ -263,29 +269,87 @@ pub fn command(window: &WindowId, command: LiveCommand) -> Option<Msg> {
     })
 }
 
+pub fn site_rows_touched(before: &BrowserState, after: &BrowserState, tabs: &[TabId]) -> bool {
+    crate::sidebar::live_folders::site_folders()
+        .iter()
+        .any(|(profile, site)| {
+            let on_site = |tab: &TabId| {
+                [before.tab(tab.as_str()), after.tab(tab.as_str())]
+                    .into_iter()
+                    .flatten()
+                    .any(|t| &t.profile_id == profile && site_tabs::on_site(&t.url, site))
+            };
+            tabs.iter().any(on_site)
+                && site_tab_rows(before, profile.as_str(), site)
+                    != site_tab_rows(after, profile.as_str(), site)
+        })
+}
+
+type SiteRows = Vec<(String, Vec<SiteTabRow>)>;
+
+struct Published {
+    live: Arc<LiveState>,
+    state: Arc<BrowserState>,
+    site_rows: SiteRows,
+}
+
 thread_local! {
-    static PUBLISHED: std::cell::RefCell<Option<Arc<LiveState>>> =
+    static PUBLISHED: std::cell::RefCell<Option<Published>> =
         const { std::cell::RefCell::new(None) };
 }
 
-pub fn publish_for(host: &Arc<dyn UiHost>) {
+fn site_rows(live: &LiveState, state: &BrowserState) -> SiteRows {
+    live.folder_order
+        .iter()
+        .filter_map(|id| live.folders.get(id))
+        .filter(|f| f.kind == LiveFolderKind::SiteTabs)
+        .map(|f| {
+            let rows = f
+                .site
+                .as_deref()
+                .map(|site| site_tab_rows(state, &f.profile_id, site))
+                .unwrap_or_default();
+            (f.id.clone(), rows)
+        })
+        .collect()
+}
+
+pub fn publish_for(host: &Arc<dyn UiHost>, state: &Arc<BrowserState>) {
     let Some(live) = host.live() else {
         return;
     };
-    let unchanged = PUBLISHED.with(|cell| {
+    let seen = PUBLISHED.with(|cell| {
         cell.borrow()
             .as_ref()
-            .is_some_and(|seen| Arc::ptr_eq(seen, &live))
+            .map(|p| (Arc::ptr_eq(&p.live, &live), Arc::ptr_eq(&p.state, state)))
+    });
+    if seen == Some((true, true)) {
+        return;
+    }
+    let rows = site_rows(&live, state);
+    let same_live = seen.is_some_and(|(same_live, _)| same_live);
+    let unchanged = same_live
+        && PUBLISHED.with(|cell| cell.borrow().as_ref().is_some_and(|p| p.site_rows == rows));
+    PUBLISHED.with(|cell| {
+        *cell.borrow_mut() = Some(Published {
+            live: Arc::clone(&live),
+            state: Arc::clone(state),
+            site_rows: rows.clone(),
+        })
     });
     if unchanged {
         return;
     }
-    PUBLISHED.with(|cell| *cell.borrow_mut() = Some(Arc::clone(&live)));
+    let mut by_folder: HashMap<String, Vec<SiteTabRow>> = rows.into_iter().collect();
     let folders = live
         .folder_order
         .iter()
         .filter_map(|id| live.folders.get(id))
-        .map(|f| (folder(f), folder_data(&live, f, None)))
+        .map(|f| {
+            let mut data = folder_data(&live, f, None);
+            data.site_tabs = by_folder.remove(&f.id).unwrap_or_default();
+            (folder(f), data)
+        })
         .collect();
     publish(LiveFeed { folders });
 }
