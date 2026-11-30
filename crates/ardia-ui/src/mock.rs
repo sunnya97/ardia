@@ -302,6 +302,7 @@ struct Recorded {
     settings_replies: Vec<(String, serde_json::Value)>,
     menu_pick: Option<Option<String>>,
     prompt_answer: Option<Option<String>>,
+    prompt_answers: std::collections::VecDeque<Option<String>>,
     arc_themes: Vec<crate::host::ArcThemeChoice>,
     open_when_done: Vec<String>,
     webkit: bool,
@@ -729,6 +730,10 @@ impl MockUiHost {
 
     pub fn set_prompt_answer(&self, answer: Option<Option<String>>) {
         self.recorded.lock().prompt_answer = answer;
+    }
+
+    pub fn queue_prompt_answers(&self, answers: Vec<Option<String>>) {
+        self.recorded.lock().prompt_answers = answers.into();
     }
 
     pub fn set_arc_themes(&self, themes: Vec<crate::host::ArcThemeChoice>) {
@@ -1736,7 +1741,13 @@ impl UiHost for MockUiHost {
         prompt: crate::host::TextPrompt,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
         let _ = window;
-        let answer = self.recorded.lock().prompt_answer.clone()?;
+        let answer = {
+            let mut recorded = self.recorded.lock();
+            match recorded.prompt_answers.pop_front() {
+                Some(next) => next,
+                None => recorded.prompt_answer.clone()?,
+            }
+        };
         self.record(HostCall::Prompt(prompt));
         let (tx, reply) = futures::channel::oneshot::channel();
         let _ = tx.send(answer);

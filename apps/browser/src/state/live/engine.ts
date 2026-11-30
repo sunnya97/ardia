@@ -10,7 +10,7 @@ import { repoKey } from "./rows";
 import { hideNewRepos } from "./repoFilter";
 import { SOURCES } from "./sources";
 import { beginLiveRefresh, applyFetch, createFolder, finishCompleting, live, markRead, removeFolder, setStatus, unhide, updateFolder, useLive } from "./store";
-import { LiveError, type CompletionState, type LiveFolder, type LiveFolderKind, type LiveItem, type LiveSourceId, type PullRequestSection } from "./types";
+import { fetchesItems, LiveError, type CompletionState, type LiveFolder, type LiveFolderKind, type LiveItem, type LiveSourceId, type PullRequestSection } from "./types";
 import { noteLiveCompletedTabsClosed } from "../telemetry/liveCompletedTabs";
 import { noteLiveSourceFetch } from "../telemetry/workCounts";
 import { consentToken } from "../telemetry/client";
@@ -23,7 +23,7 @@ import { during } from "../app/jobActivity";
 import { scrubTokens } from "../telemetry/sanitize";
 import { userClose, type ByUser } from "../tabs/closeActivation";
 
-const INTERVAL_MS: Record<LiveFolderKind, number> = { pullRequests: 3 * 60_000, documents: 10 * 60_000 };
+const INTERVAL_MS: Record<LiveFolderKind, number> = { pullRequests: 3 * 60_000, documents: 10 * 60_000, siteTabs: Infinity };
 const STALE_ON_FOCUS_MS = 60_000;
 export const COMPLETION_MS = 2600;
 
@@ -112,7 +112,7 @@ function staleRun(folderId: string, folder: LiveFolder, allowed: () => boolean):
 }
 
 async function run(folderId: string, interactive: boolean, allowed: () => boolean) {
-  if (!live().folders[folderId] || !allowed()) return;
+  if (!fetchesItems(live().folders[folderId]) || !allowed()) return;
   const claim = claimRefresh(folderId);
   let fence = claim ? await claim : undefined;
   if (fence === null) return;
@@ -232,20 +232,20 @@ export function errorText(kind: LiveError["kind"], source: LiveSourceId, now = D
   }
 }
 
-export function newLiveFolder(windowId: string, kind: LiveFolderKind): string | null {
+export function newLiveFolder(windowId: string, kind: LiveFolderKind, options: { site?: string } = {}): string | null {
   const w = useBrowser.getState().windows[windowId];
   if (!w || w.kind === "private") return null;
-  return newProfileLiveFolder(w.profileId, kind);
+  return newProfileLiveFolder(w.profileId, kind, undefined, options);
 }
 
 export const connectedSourcesOf = (kind: LiveFolderKind): LiveSourceId[] => {
   const s = live();
-  return kind === "pullRequests" ? (["github", "bitbucket"] as const).filter((id) => s.accounts[id]) : (["notion", "confluence", "gdrive"] as const).filter((id) => s.accounts[id]);
+  return kind === "siteTabs" ? [] : kind === "pullRequests" ? (["github", "bitbucket"] as const).filter((id) => s.accounts[id]) : (["notion", "confluence", "gdrive"] as const).filter((id) => s.accounts[id]);
 };
 
-export function newProfileLiveFolder(profileId: string, kind: LiveFolderKind, sources?: LiveSourceId[], options: { name?: string; allowed?: () => boolean } = {}): string {
+export function newProfileLiveFolder(profileId: string, kind: LiveFolderKind, sources?: LiveSourceId[], options: { name?: string; site?: string; allowed?: () => boolean } = {}): string {
   const connected = connectedSourcesOf(kind);
-  const id = createFolder(profileId, kind, sources ?? (connected.length ? connected : undefined));
+  const id = createFolder(profileId, kind, sources ?? (connected.length ? connected : undefined), options.site);
   if (options.name !== undefined) updateFolder(id, { name: options.name });
   void refreshFolderWhile(id, true, options.allowed ?? always);
   return id;
@@ -370,7 +370,7 @@ export function startLiveEngine() {
   const due = (id: string, maxAge: number) => {
     const f = live().folders[id];
     const st = live().status[id];
-    return !!f && (!st?.lastFetch || Date.now() - st.lastFetch >= maxAge);
+    return fetchesItems(f) && (!st?.lastFetch || Date.now() - st.lastFetch >= maxAge);
   };
   setTimeout(() => live().folderOrder.forEach((id) => void refreshFolder(id)), 2500);
   everySlowly({
@@ -378,7 +378,7 @@ export function startLiveEngine() {
     run: () => {
       for (const id of live().folderOrder) if (due(id, INTERVAL_MS[live().folders[id]!.kind])) void refreshFolder(id);
     },
-    needed: () => live().folderOrder.length > 0,
+    needed: () => live().folderOrder.some((id) => fetchesItems(live().folders[id])),
     watch: (changed) => useLive.subscribe((s, prev) => s.folderOrder !== prev.folderOrder && changed()),
   });
   onWindowEvent((e) => {

@@ -315,6 +315,7 @@ test("the sidebar background menu: new things, Browser Layout, then Close Duplic
     "New Live Folder [bolt] ›",
     "  Pull Requests [arrow.triangle.pull]",
     "  Documents [doc.text]",
+    "  Site Tabs… [globe]",
     "Add Shared Folder… [person.2]",
     "Sort Tabs [arrow.up.arrow.down] (off) ›",
     "  By Site [globe] (off)",

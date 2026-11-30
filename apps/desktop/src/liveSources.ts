@@ -177,6 +177,7 @@ export function linuxLiveSources(client: LiveClient) {
   }
 
   function liveFolderIcon(folder: LiveFolder): { site: string; icon: string | null } {
+    if (folder.kind === "siteTabs") return { site: "", icon: folder.icon ?? "symbol:globe" };
     return { site: SOURCES[folder.sources[0] ?? "github"].site, icon: folder.icon ?? (folder.sources.length > 1 && folder.kind === "documents" ? "symbol:doc.text" : null) };
   }
 

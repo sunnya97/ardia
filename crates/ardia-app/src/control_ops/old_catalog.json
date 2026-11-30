@@ -3450,7 +3450,7 @@
   "name": "live.list",
   "area": "live",
   "mutates": false,
-  "description": "Live folders (pull requests, documents) with their status and counts, and the connected accounts",
+  "description": "Live folders (pull requests, documents, a site's open tabs) with their status and counts, and the connected accounts",
   "params": {
    "type": "object",
    "properties": {
@@ -3468,7 +3468,7 @@
   "name": "live.items",
   "area": "live",
   "mutates": false,
-  "description": "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread",
+  "description": "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread; a siteTabs folder lists its open tabs as {tab, window, title, url}",
   "params": {
    "type": "object",
    "properties": {
@@ -3493,13 +3493,13 @@
    ],
    "additionalProperties": false
   },
-  "result": "{items: [{item, shown, unread, completed}], total, nextOffset}"
+  "result": "{items: [{item, shown, unread, completed} | {tab, window, title, url}], total, nextOffset}"
  },
  {
   "name": "live.create",
   "area": "live",
   "mutates": true,
-  "description": "Make a live folder in a profile's sidebar; it fetches at once",
+  "description": "Make a live folder in a profile's sidebar. A siteTabs folder lists the site's open tabs at once; account-backed folders fetch their items on creation.",
   "params": {
    "type": "object",
    "properties": {
@@ -3511,9 +3511,14 @@
      "type": "string",
      "enum": [
       "pullRequests",
-      "documents"
+      "documents",
+      "siteTabs"
      ],
-     "description": "pullRequests or documents"
+     "description": "pullRequests, documents, or siteTabs (the open tabs on site and its subdomains in the profile's windows; no account or sources)"
+    },
+    "site": {
+     "type": "string",
+     "description": "For siteTabs only, and required there: a hostname or http(s) URL such as example.com, kept as its lowercase hostname"
     },
     "sources": {
      "type": "array",
@@ -3792,7 +3797,7 @@
   "name": "live.open",
   "area": "live",
   "mutates": true,
-  "description": "Open a live folder's item as a tab in a window showing its profile",
+  "description": "Open a live folder's item as a tab in a window showing its profile; for a siteTabs folder, item is a tab id from live.items and that tab is shown in its own window",
   "params": {
    "type": "object",
    "properties": {

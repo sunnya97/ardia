@@ -1,4 +1,5 @@
 import { takeLiveGithubCounts } from "./liveGithub";
+import { takeLiveSiteTabsCounts } from "./liveSiteTabs";
 import type { ConsentToken } from "./choice";
 import { consentOrNow, countFor } from "./countFor";
 
@@ -43,6 +44,7 @@ export function takeLiveHideCounts() {
     live_repo_hide_alls: repoHideAlls,
     live_new_repos_hidden_turned_on: newReposHiddenTurnedOn,
     ...takeLiveGithubCounts(),
+    ...takeLiveSiteTabsCounts(),
   };
   rowHides = 0;
   stackHides = 0;

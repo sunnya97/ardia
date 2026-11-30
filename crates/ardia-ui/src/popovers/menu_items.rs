@@ -1898,6 +1898,10 @@ pub fn sidebar_menu_with(
                 .entry(),
         ]
         .into_iter()
+        .chain(
+            (window.kind == WindowKind::Main && !window.profile_id.is_incognito())
+                .then(|| crate::live::menus::new_live_folder_menu(&window.id)),
+        )
         .chain(can_add_shared.then(|| {
             MenuItem::new("addShared", "Add Shared Folder…")
                 .icon(Icon::PersonTwo)

@@ -1,6 +1,8 @@
 import { TAB_GROUP_COLORS } from "@ardia/core";
 import { isIncognitoProfile } from "../browser/model";
 import type { GroupColor } from "../browser/types";
+import { activateSiteTab, siteTabIds } from "../live/siteTabs";
+import { normalizeSite } from "../live/siteHost";
 import { connectedSourcesOf, deleteLiveFolder, manualRefresh, newProfileLiveFolder, openLiveItem, refreshFolderWhile } from "../live/engine";
 import { hideItems, live, markRead, setRepoHidden, unhide, updateFolder } from "../live/store";
 import type { CompletedItem, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId } from "../live/types";
@@ -12,8 +14,8 @@ import { OpError } from "./workspaceTargets";
 import { programControlOn } from "../app/programControlSetting";
 import { ownValue } from "../../lib/decode";
 
-const KINDS = ["pullRequests", "documents"] as const satisfies readonly LiveFolderKind[];
-const SOURCES_OF: Record<LiveFolderKind, readonly LiveSourceId[]> = { pullRequests: ["github", "bitbucket"], documents: ["notion", "confluence", "gdrive"] };
+const KINDS = ["pullRequests", "documents", "siteTabs"] as const satisfies readonly LiveFolderKind[];
+const SOURCES_OF: Record<LiveFolderKind, readonly LiveSourceId[]> = { pullRequests: ["github", "bitbucket"], documents: ["notion", "confluence", "gdrive"], siteTabs: [] };
 const ALL_SOURCES = [...SOURCES_OF.pullRequests, ...SOURCES_OF.documents];
 const COLORS = ["none", ...TAB_GROUP_COLORS] as const;
 const MAX_NAME = 200;
@@ -41,10 +43,11 @@ function folderRow(folder: LiveFolder) {
     hiddenRepos: folder.hiddenRepos,
     showNewRepos: folder.showNewRepos,
     status: l.status[folder.id] ?? { state: "idle", lastFetch: null, error: null },
-    items: (l.items[folder.id] ?? []).length,
+    items: folder.kind === "siteTabs" ? siteTabIds(now(), folder.profileId, folder.site).length : (l.items[folder.id] ?? []).length,
     unread: (l.unread[folder.id] ?? []).length,
     hidden: (l.hidden[folder.id] ?? []).length,
     createdAt: folder.createdAt,
+    ...(folder.kind === "siteTabs" ? { site: folder.site ?? null } : {}),
   };
 }
 
@@ -66,8 +69,17 @@ const utf8 = new TextEncoder();
 const MAX_ITEM_BYTES = PAGE_BYTE_BUDGET / 2;
 const sendable = (item: LiveItem) => (utf8.encode(JSON.stringify(item)).length <= MAX_ITEM_BYTES ? item : { id: item.id, source: item.source, oversized: true });
 
+function siteTabItems(folder: LiveFolder, params: Record<string, unknown>) {
+  const s = now();
+  return page(siteTabIds(s, folder.profileId, folder.site), params, (tabId) => {
+    const tab = s.tabs[tabId]!;
+    return { tab: tabId, window: tab.windowId, title: tab.customTitle ?? tab.title, url: tab.url };
+  });
+}
+
 function items(params: Record<string, unknown>) {
   const folder = folderOf(params.folder);
+  if (folder.kind === "siteTabs") return siteTabItems(folder, params);
   const l = live();
   const done = l.completed[folder.id] ?? [];
   const completedIds = new Set(done.map((c) => c.item.id));
@@ -88,6 +100,10 @@ function items(params: Record<string, unknown>) {
 }
 
 function sourcesFor(kind: LiveFolderKind, given: unknown): LiveSourceId[] {
+  if (kind === "siteTabs") {
+    if (given !== undefined && (given as unknown[]).length) throw new OpError("bad_request", "A siteTabs folder lists a site's open tabs and takes no sources.");
+    return [];
+  }
   if (given === undefined) {
     const connected = connectedSourcesOf(kind);
     if (!connected.length) throw new OpError("refused", `No ${SOURCES_OF[kind].join(" or ")} account is connected; connect one in Settings › Automations first.`);
@@ -105,10 +121,22 @@ function create(params: Record<string, unknown>) {
   const profile = profileArg(params.profile);
   const kind = params.kind as LiveFolderKind;
   const name = params.name !== undefined ? nameOf(params.name) : undefined;
+  const site = siteFor(kind, params.site);
   const sources = sourcesFor(kind, params.sources);
-  const folderId = newProfileLiveFolder(profile, kind, sources, { name, allowed: controlStillOn });
+  const folderId = newProfileLiveFolder(profile, kind, sources, { name, site, allowed: controlStillOn });
   expect(!!live().folders[folderId], "the live folder wasn't made.");
   return folderRow(live().folders[folderId]!);
+}
+
+function siteFor(kind: LiveFolderKind, given: unknown): string | undefined {
+  if (kind !== "siteTabs") {
+    if (given !== undefined) throw new OpError("bad_request", "site is only for a siteTabs folder.");
+    return undefined;
+  }
+  if (given === undefined) throw new OpError("bad_request", "A siteTabs folder needs site, a hostname or http(s) URL such as example.com.");
+  const site = normalizeSite(given);
+  if (!site) throw new OpError("bad_request", "site is a hostname or http(s) URL such as example.com, without a user name or password.");
+  return site;
 }
 
 const controlStillOn = () => programControlOn(now());
@@ -123,6 +151,7 @@ const PATCHABLE = ["collapsed", "groupStacks", "showCompleted", "icon"] as const
 
 function update(params: Record<string, unknown>, call: SocketCall) {
   const folder = folderOf(params.folder);
+  if (folder.kind === "siteTabs" && (params.filters !== undefined || params.sources !== undefined)) throw new OpError("bad_request", "A siteTabs folder has no sources or filters.");
   const patch: Partial<LiveFolder> = {};
   for (const key of PATCHABLE) if (params[key] !== undefined) Object.assign(patch, { [key]: params[key] });
   if (params.name !== undefined) patch.name = nameOf(params.name);
@@ -137,6 +166,7 @@ function update(params: Record<string, unknown>, call: SocketCall) {
 
 async function refresh(params: Record<string, unknown>, call: SocketCall) {
   const folder = folderOf(params.folder);
+  if (folder.kind === "siteTabs") return folderRow(folder);
   await manualRefresh(folder.id, call.serving);
   if (!call.serving()) throw new OpError("failed", "Control was turned off during the refresh. The folder's hidden items were already shown again; nothing else changed.");
   return folderRow(live().folders[folder.id] ?? folder);
@@ -161,8 +191,16 @@ function setRepo(params: Record<string, unknown>, call: SocketCall) {
   return folderRow(live().folders[folder.id]!);
 }
 
+function openSiteTab(folder: LiveFolder, params: Record<string, unknown>) {
+  if (params.window !== undefined || params.background !== undefined) throw new OpError("bad_request", "A siteTabs item is an open tab; it's shown where it is, without window or background.");
+  const tabId = params.item as string;
+  if (!activateSiteTab(tabId, folder.profileId, folder.site)) throw new OpError("no_window", `There's no open tab ${String(params.item)} in that folder.`);
+  return { tab: tabId, window: now().tabs[tabId]!.windowId };
+}
+
 function open(params: Record<string, unknown>) {
   const folder = folderOf(params.folder);
+  if (folder.kind === "siteTabs") return openSiteTab(folder, params);
   const l = live();
   const item = [...(l.items[folder.id] ?? []), ...(l.hidden[folder.id] ?? []), ...(l.completed[folder.id] ?? []).map((c) => c.item)].find((it) => it.id === params.item);
   if (!item) throw new OpError("no_window", `There's no item ${String(params.item)} in that folder.`);
@@ -182,20 +220,20 @@ const withFolder = (run: (folderId: string) => void) => (params: Record<string, 
 };
 
 export const LIVE_METHODS: MethodSpec[] = [
-  { name: "live.list", mutates: false, description: "Live folders (pull requests, documents) with their status and counts, and the connected accounts", params: obj({ profile: { ...PROFILE, description: "Only this profile's folders; every profile's when left out" } }), result: `{folders: [${ROW}], accounts}`, run: list },
+  { name: "live.list", mutates: false, description: "Live folders (pull requests, documents, a site's open tabs) with their status and counts, and the connected accounts", params: obj({ profile: { ...PROFILE, description: "Only this profile's folders; every profile's when left out" } }), result: `{folders: [${ROW}], accounts}`, run: list },
   {
     name: "live.items",
     mutates: false,
-    description: "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread",
+    description: "A live folder's items, a page at a time: listed, then hidden, then recently completed, each with whether it's unread; a siteTabs folder lists its open tabs as {tab, window, title, url}",
     params: obj({ folder: FOLDER, ...PAGE }, ["folder"]),
-    result: "{items: [{item, shown, unread, completed}], total, nextOffset}",
+    result: "{items: [{item, shown, unread, completed} | {tab, window, title, url}], total, nextOffset}",
     run: items,
   },
   {
     name: "live.create",
     mutates: true,
-    description: "Make a live folder in a profile's sidebar; it fetches at once",
-    params: obj({ profile: PROFILE, kind: oneOf(KINDS, "pullRequests or documents"), sources: { type: "array", items: oneOf(ALL_SOURCES, "A connected source"), minItems: 1, maxItems: 3, description: "Connected sources; all connected ones of its kind when left out, refused when none is" }, name: text("Its name") }, ["kind"]),
+    description: "Make a live folder in a profile's sidebar. A siteTabs folder lists the site's open tabs at once; account-backed folders fetch their items on creation.",
+    params: obj({ profile: PROFILE, kind: oneOf(KINDS, "pullRequests, documents, or siteTabs (the open tabs on site and its subdomains in the profile's windows; no account or sources)"), site: text("For siteTabs only, and required there: a hostname or http(s) URL such as example.com, kept as its lowercase hostname"), sources: { type: "array", items: oneOf(ALL_SOURCES, "A connected source"), minItems: 1, maxItems: 3, description: "Connected sources; all connected ones of its kind when left out, refused when none is" }, name: text("Its name") }, ["kind"]),
     result: ROW,
     run: create,
   },
@@ -233,7 +271,7 @@ export const LIVE_METHODS: MethodSpec[] = [
   {
     name: "live.open",
     mutates: true,
-    description: "Open a live folder's item as a tab in a window showing its profile",
+    description: "Open a live folder's item as a tab in a window showing its profile; for a siteTabs folder, item is a tab id from live.items and that tab is shown in its own window",
     params: obj({ folder: FOLDER, item: id("An item id from live.items"), window: { ...WINDOW, description: "A window id from windows; the focused one when left out" }, background: bool("Open without switching to it") }, ["folder", "item"]),
     result: "{tab, window}",
     run: open,

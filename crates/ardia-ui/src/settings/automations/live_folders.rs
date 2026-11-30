@@ -49,6 +49,12 @@ pub fn folder_line(view: &SettingsWindowView, folder: &LiveFolder) -> String {
         .state
         .profile(&folder.profile_id)
         .map_or_else(|| "Profile".to_owned(), |p| p.name.clone());
+    if folder.kind == LiveFolderKind::SiteTabs {
+        return format!(
+            "{profile} \u{b7} {}",
+            ardia_state::live::site_tabs::status(folder.site.as_deref())
+        );
+    }
     let sources: Vec<&str> = folder.sources.iter().map(|s| s.name()).collect();
     format!(
         "{profile} \u{b7} {} \u{b7} {}",
@@ -125,42 +131,44 @@ pub fn source_icon(view: &SettingsWindowView, source: LiveSourceId, side: f32) -
 fn folder_group(view: &SettingsWindowView, folder: &LiveFolder) -> AnyElement {
     let p = view.look.p;
     let id = folder.id.clone();
+    let mut head = RowSpec::new(SharedString::from(format!("live-folder:{id}")))
+        .title(folder.name.clone())
+        .description(Some(folder_line(view, folder)));
+    if folder.kind.fetches() {
+        head = head.control(
+            div()
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("live-refresh:{id}")
+                })
+                .child(
+                    PushButton::new(
+                        SharedString::from(format!("live-refresh:{id}")),
+                        "Refresh",
+                        &p,
+                    )
+                    .on_click(view.emit.click(command("refresh", &id))),
+                ),
+        );
+    }
     let mut rows = vec![
-        RowSpec::new(SharedString::from(format!("live-folder:{id}")))
-            .title(folder.name.clone())
-            .description(Some(folder_line(view, folder)))
-            .control(
-                div()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("live-refresh:{id}")
-                    })
-                    .child(
-                        PushButton::new(
-                            SharedString::from(format!("live-refresh:{id}")),
-                            "Refresh",
-                            &p,
-                        )
-                        .on_click(view.emit.click(command("refresh", &id))),
-                    ),
-            )
-            .control(
-                div()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("live-delete:{id}")
-                    })
-                    .child(
-                        PushButton::new(
-                            SharedString::from(format!("live-delete:{id}")),
-                            "Delete",
-                            &p,
-                        )
-                        .kind(ButtonKind::Destructive)
-                        .on_click(view.emit.click(command("deleteFolder", &id))),
-                    ),
-            )
-            .render(view),
+        head.control(
+            div()
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("live-delete:{id}")
+                })
+                .child(
+                    PushButton::new(
+                        SharedString::from(format!("live-delete:{id}")),
+                        "Delete",
+                        &p,
+                    )
+                    .kind(ButtonKind::Destructive)
+                    .on_click(view.emit.click(command("deleteFolder", &id))),
+                ),
+        )
+        .render(view),
     ];
     if folder.kind == LiveFolderKind::PullRequests {
         for (key, title, description) in PR_OPTIONS {

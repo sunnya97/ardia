@@ -1076,6 +1076,8 @@
    "live_save_intents_unchanged",
    "live_saves_unchanged",
    "live_saves_written",
+   "live_site_tabs_activations",
+   "live_site_tabs_folders_created",
    "live_source_fetches",
    "live_source_fetches_shared",
    "live_stack_hides",

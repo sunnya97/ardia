@@ -1,0 +1,18 @@
+[
+  ["https://Example.org:8443/docs?view=grid#guide", "example.org"],
+  [" docs.Example.org./help ", "docs.example.org"],
+  ["bücher.example", "xn--bcher-kva.example"],
+  ["www.example.org", "www.example.org"],
+  ["localhost:3000", "localhost"],
+  ["127.0.0.1:8000", "127.0.0.1"],
+  ["[2001:db8::1]:9090", "[2001:db8::1]"],
+  ["about:blank", null],
+  ["file:///tmp/example.html", null],
+  ["https:///example.org", null],
+  ["//example.org/path", null],
+  ["https://@example.org/", null],
+  ["user:password@example.org", null],
+  ["two..labels.example", null],
+  ["example.org:99999", null],
+  ["exa mple.org", null]
+]

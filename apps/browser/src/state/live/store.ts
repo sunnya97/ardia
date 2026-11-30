@@ -5,6 +5,7 @@ import { repoKey, stackMembers } from "./rows";
 import type { CompletedItem, CompletionState, FolderStatus, LiveAccount, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId } from "./types";
 import { DEFAULT_COUNTDOWN_LEAD, keepDismissedNow, type DismissedNow } from "./meetings";
 import { sameList } from "../../lib/lists";
+import { normalizeSite } from "./siteHost";
 
 type LiveConfig = {
   githubClientId: string;
@@ -73,11 +74,21 @@ const saved = persistence.load() as Partial<LiveState>;
 
 const FOLDER_OPTION_DEFAULTS = { groupStacks: true, showCompleted: true, hiddenRepos: [] as string[], showNewRepos: true, shownRepos: [] as string[] } satisfies Partial<LiveFolder>;
 
-const withOptionDefaults = (folders: Record<string, LiveFolder> = {}) =>
-  Object.fromEntries(Object.entries(folders).map(([id, f]) => [id, { ...FOLDER_OPTION_DEFAULTS, ...f }]));
+function restoredSiteTabs(folder: LiveFolder): LiveFolder {
+  const { site: savedSite, ...rest } = folder;
+  const site = normalizeSite(savedSite);
+  const name = typeof folder.name === "string" && folder.name.trim() ? folder.name : (site ?? FOLDER_DEFAULTS.siteTabs.name);
+  return { ...rest, name, sources: [], ...(site ? { site } : {}) };
+}
+
+export const restoredFolders = (folders: Record<string, LiveFolder> = {}) =>
+  Object.fromEntries(Object.entries(folders).map(([id, f]) => {
+    const folder = { ...FOLDER_OPTION_DEFAULTS, ...f };
+    return [id, folder.kind === "siteTabs" ? restoredSiteTabs(folder) : folder];
+  }));
 
 export const useLive = create<LiveState>()(() => ({
-  folders: withOptionDefaults(saved.folders),
+  folders: restoredFolders(saved.folders),
   folderOrder: saved.folderOrder ?? [],
   items: saved.items ?? {},
   known: saved.known ?? {},
@@ -128,7 +139,7 @@ persistence.start((payload, invalidated = []) => {
     useLive.setState({
       ...(invalidated.length ? { completing } : {}),
       ...Object.fromEntries(PERSISTED.filter((key) => key in saved).map((key) => [key, saved[key]])),
-      folders: withOptionDefaults(saved.folders),
+      folders: restoredFolders(saved.folders),
       config: { ...DEFAULT_CONFIG, ...saved.config },
       calendar: { ...DEFAULT_CALENDAR, ...saved.calendar },
     });
@@ -141,18 +152,20 @@ export const flushLive = () => persistence.flush();
 const FOLDER_DEFAULTS: Record<LiveFolderKind, { name: string; sources: LiveSourceId[] }> = {
   pullRequests: { name: "Pull Requests", sources: ["github"] },
   documents: { name: "Documents", sources: ["notion"] },
+  siteTabs: { name: "Site Tabs", sources: [] },
 };
 
-export function createFolder(profileId: string, kind: LiveFolderKind, sources?: LiveSourceId[]): string {
+export function createFolder(profileId: string, kind: LiveFolderKind, sources?: LiveSourceId[], site?: string): string {
   const id = persistence.newFolderId();
   const folder: LiveFolder = {
     id,
     profileId,
     kind,
-    name: FOLDER_DEFAULTS[kind].name,
+    name: kind === "siteTabs" && site ? site : FOLDER_DEFAULTS[kind].name,
     icon: null,
     collapsed: false,
-    sources: sources ?? FOLDER_DEFAULTS[kind].sources,
+    sources: kind === "siteTabs" ? [] : (sources ?? FOLDER_DEFAULTS[kind].sources),
+    ...(kind === "siteTabs" && site ? { site } : {}),
     filters: { authored: true, reviewRequests: true },
     ...FOLDER_OPTION_DEFAULTS,
     createdAt: Date.now(),
@@ -160,7 +173,7 @@ export function createFolder(profileId: string, kind: LiveFolderKind, sources?: 
   setLive((s) => ({
     folders: { ...s.folders, [id]: folder },
     folderOrder: [...s.folderOrder, id],
-    status: { ...s.status, [id]: { state: "initializing", lastFetch: null, error: null } },
+    status: { ...s.status, [id]: { state: kind === "siteTabs" ? "idle" : "initializing", lastFetch: null, error: null } },
   }));
   return id;
 }

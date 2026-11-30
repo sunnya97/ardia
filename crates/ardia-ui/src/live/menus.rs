@@ -27,15 +27,103 @@ fn live(command: LiveCommand) -> Msg {
     Msg::Live(command)
 }
 
-fn source_groups(kind: LiveFolderKind) -> &'static [LiveSourceId] {
-    match kind {
-        LiveFolderKind::PullRequests => &[LiveSourceId::Github, LiveSourceId::Bitbucket],
-        LiveFolderKind::Documents => &[
-            LiveSourceId::Notion,
-            LiveSourceId::Confluence,
-            LiveSourceId::Gdrive,
+pub fn new_live_folder_menu(window: &WindowId) -> MenuEntry {
+    let item =
+        |key: &'static str, title: &'static str, symbol: &'static str, icon: Icon, msg: Msg| {
+            let mut item = MenuItem::new(key, title).icon(icon).msg(msg);
+            item.symbol = Some(SharedString::new_static(symbol));
+            item.entry()
+        };
+    let create = |kind: LiveFolderKind| {
+        live(LiveCommand::CreateFolder {
+            window: window.clone(),
+            kind,
+            sources: None,
+            name: None,
+        })
+    };
+    let mut entry = MenuEntry::submenu(
+        "live",
+        "New Live Folder",
+        Some(Icon::Sync),
+        vec![
+            item(
+                "live:pullRequests",
+                "Pull Requests",
+                "arrow.triangle.pull",
+                Icon::Split,
+                create(LiveFolderKind::PullRequests),
+            ),
+            item(
+                "live:documents",
+                "Documents",
+                "doc.text",
+                Icon::Doc,
+                create(LiveFolderKind::Documents),
+            ),
+            item(
+                "live:siteTabs",
+                "Site Tabs\u{2026}",
+                "globe",
+                Icon::Globe,
+                Msg::NewSiteTabsFolder(None),
+            ),
         ],
+    );
+    if let MenuEntry::Submenu(sub) = &mut entry {
+        sub.symbol = Some(SharedString::new_static("bolt"));
     }
+    entry
+}
+
+fn customize(folder: &ardia_state::live::LiveFolder, state: &LiveState, dark: bool) -> MenuEntry {
+    let id = folder.id.clone();
+    MenuEntry::submenu(
+        "customize",
+        "Customize",
+        Some(Icon::Sliders),
+        vec![
+            MenuItem::new("live-rename", "Rename…")
+                .icon(Icon::Pencil)
+                .msg(Msg::People(PeopleMsg::RenameLiveFolder(id.clone())))
+                .entry(),
+            MenuItem::new(
+                "live-icon",
+                if folder.icon.is_some() {
+                    "Change Icon…"
+                } else {
+                    "Add Icon…"
+                },
+            )
+            .icon(Icon::Photo)
+            .msg(Msg::People(PeopleMsg::OpenLiveIconPicker(id.clone())))
+            .entry(),
+            MenuEntry::submenu(
+                "live-color",
+                "Color",
+                Some(Icon::Palette),
+                color_items(&folder.id, folder_color(state, &folder.id), dark),
+            ),
+        ],
+    )
+}
+
+fn site_tabs_folder_menu(
+    state: &LiveState,
+    folder: &ardia_state::live::LiveFolder,
+    dark: bool,
+) -> Vec<MenuEntry> {
+    sections(vec![
+        vec![customize(folder, state, dark)],
+        vec![
+            MenuItem::new("live-delete", "Delete Live Folder")
+                .icon(Icon::Trash)
+                .msg(live(LiveCommand::RemoveFolder {
+                    folder: folder.id.clone(),
+                }))
+                .entry(),
+        ],
+    ])
 }
 
 fn color_name(color: GroupColor) -> &'static str {
@@ -102,6 +190,9 @@ pub fn live_folder_menu(state: &LiveState, folder_id: &str, dark: bool) -> Vec<M
     let Some(folder) = state.folders.get(folder_id) else {
         return Vec::new();
     };
+    if folder.kind == LiveFolderKind::SiteTabs {
+        return site_tabs_folder_menu(state, folder, dark);
+    }
     let pr = folder.kind == LiveFolderKind::PullRequests;
     let id = folder_id.to_owned();
     let status = state.status.get(folder_id);
@@ -251,7 +342,9 @@ pub fn live_folder_menu(state: &LiveState, folder_id: &str, dark: bool) -> Vec<M
             ]),
         )
     });
-    let source_items: Vec<MenuEntry> = source_groups(folder.kind)
+    let source_items: Vec<MenuEntry> = folder
+        .kind
+        .sources()
         .iter()
         .map(|source| {
             let connected = state.accounts.contains_key(source);
@@ -308,34 +401,7 @@ pub fn live_folder_menu(state: &LiveState, folder_id: &str, dark: bool) -> Vec<M
         Some(if pr { Icon::Split } else { Icon::Doc }),
         source_items,
     ));
-    group.push(MenuEntry::submenu(
-        "customize",
-        "Customize",
-        Some(Icon::Sliders),
-        vec![
-            MenuItem::new("live-rename", "Rename…")
-                .icon(Icon::Pencil)
-                .msg(Msg::People(PeopleMsg::RenameLiveFolder(id.clone())))
-                .entry(),
-            MenuItem::new(
-                "live-icon",
-                if folder.icon.is_some() {
-                    "Change Icon…"
-                } else {
-                    "Add Icon…"
-                },
-            )
-            .icon(Icon::Photo)
-            .msg(Msg::People(PeopleMsg::OpenLiveIconPicker(id.clone())))
-            .entry(),
-            MenuEntry::submenu(
-                "live-color",
-                "Color",
-                Some(Icon::Palette),
-                color_items(folder_id, folder_color(state, folder_id), dark),
-            ),
-        ],
-    ));
+    group.push(customize(folder, state, dark));
     sections(vec![
         status
             .and_then(|s| s.error.as_ref())
@@ -389,6 +455,13 @@ pub fn live_item_menu(
     item_id: &str,
     tab: Option<&TabId>,
 ) -> Vec<MenuEntry> {
+    if let Some(f) = state
+        .folders
+        .get(folder)
+        .filter(|f| f.kind == LiveFolderKind::SiteTabs)
+    {
+        return site_tab_menu(browser, window, f, item_id);
+    }
     let Some(item) = state.folder_item(folder, item_id) else {
         return Vec::new();
     };
@@ -472,6 +545,45 @@ pub fn live_item_menu(
     ])
 }
 
+fn site_tab_menu(
+    browser: &BrowserState,
+    window: &WindowId,
+    folder: &ardia_state::live::LiveFolder,
+    tab_id: &str,
+) -> Vec<MenuEntry> {
+    let Some(found) = ardia_state::live::site_tabs::find_in(browser, folder, tab_id) else {
+        return Vec::new();
+    };
+    let Some(tab) = browser.tab(found.tab.as_str()) else {
+        return Vec::new();
+    };
+    let title = tab.label();
+    sections(vec![
+        vec![
+            MenuItem::new("live-open", "Show Tab")
+                .icon(Icon::ArrowUpRight)
+                .msg(live(LiveCommand::OpenItem {
+                    window: window.clone(),
+                    folder: folder.id.clone(),
+                    item: tab_id.to_owned(),
+                    background: false,
+                }))
+                .entry(),
+        ],
+        vec![
+            MenuItem::new("live-copy", "Copy Link")
+                .icon(Icon::Link)
+                .msg(Msg::Copy(clean_url(&tab.url)))
+                .alternate(
+                    MenuItem::new("live-copy-md", "Copy Link as Markdown")
+                        .icon(Icon::Link)
+                        .msg(Msg::Copy(markdown_link(&title, &tab.url))),
+                )
+                .entry(),
+        ],
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +643,56 @@ mod tests {
         assert_eq!(markdown_link("A [b]", "u"), "[A \\[b\\]](u)");
         let docs = s.create_folder("ld".into(), "p", LiveFolderKind::Documents, None, 0);
         assert!(!titles(&live_folder_menu(&s, &docs, false)).contains(&"Filters".to_owned()));
+    }
+
+    #[test]
+    fn site_tabs_menus_offer_only_what_an_open_tab_list_can_do() {
+        let ids = ardia_state::ids::IdGen::new(0);
+        let (mut browser, _) = BrowserState::hydrate(
+            ardia_state::persistence::session::SessionData::fresh(Default::default()),
+            0,
+        );
+        let window = browser
+            .apply(
+                Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: None,
+                    url: Some("https://docs.example.com/guide?utm_source=y".into()),
+                    frame: None,
+                },
+                0,
+                &ids,
+            )
+            .ok()
+            .and_then(|o| o.window)
+            .expect("a window");
+        let profile = browser.windows[&window].profile_id.as_str().to_owned();
+        let tab = browser.windows[&window].tab_ids[0].clone();
+        let mut s = LiveState::default();
+        let f = s
+            .create_site_folder("ls".into(), &profile, "example.com", 0)
+            .expect("a site folder");
+        assert_eq!(
+            titles(&live_folder_menu(&s, &f, true)),
+            vec!["Customize", "-", "Delete Live Folder"]
+        );
+        let menu = live_item_menu(&s, &browser, &window, &f, tab.as_str(), Some(&tab));
+        assert_eq!(titles(&menu), vec!["Show Tab", "-", "Copy Link"]);
+        assert!(live_item_menu(&s, &browser, &window, &f, "gone", None).is_empty());
+        let MenuEntry::Submenu(sub) = new_live_folder_menu(&window) else {
+            panic!("a submenu");
+        };
+        let last = sub.children.last().and_then(|e| match e {
+            MenuEntry::Item(item) => Some((item.title.to_string(), item.msgs.clone())),
+            _ => None,
+        });
+        assert_eq!(
+            last,
+            Some((
+                "Site Tabs\u{2026}".to_owned(),
+                vec![Msg::NewSiteTabsFolder(None)]
+            )),
+            "Site Tabs… asks for a site before it makes anything"
+        );
     }
 }

@@ -1,6 +1,7 @@
 pub mod card;
 pub mod feed;
 pub mod menus;
+pub mod site_prompt;
 pub mod views;
 
 use std::collections::{BTreeSet, HashMap};

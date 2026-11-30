@@ -290,6 +290,7 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
             "Reopen Closed Tab",
             "-",
             "New Group",
+            "New Live Folder",
             "Sort Tabs",
             "-",
             "Browser Layout",
@@ -297,6 +298,10 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
             "Close Duplicate Tabs",
             "Close All Tabs",
         ]
+    );
+    assert_eq!(
+        submenu_titles(&sidebar, &["New Live Folder"]),
+        ["Pull Requests", "Documents", "Site Tabs\u{2026}"]
     );
     let layout = submenu_titles(&sidebar, &["Browser Layout"]);
     assert_eq!(
