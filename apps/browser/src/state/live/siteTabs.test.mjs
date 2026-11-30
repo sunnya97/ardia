@@ -106,6 +106,8 @@ test("a site is typed as a hostname or an http(s) URL and kept as its lowercase 
 
 test("a tab belongs to a site on that host or a subdomain, at a label boundary, and an IP only exactly", () => {
   assert.ok(isSiteTabUrl("https://example.com/x", "example.com"));
+  assert.ok(isSiteTabUrl("https://user@example.com:8443/x", "example.com"));
+  assert.ok(!isSiteTabUrl("https://example.com@elsewhere.test/x", "example.com"));
   assert.ok(isSiteTabUrl("http://a.b.example.com:81/", "example.com"));
   assert.ok(isSiteTabUrl("https://EXAMPLE.com./", "example.com"));
   assert.ok(isSiteTabUrl("https://www.example.com/", "example.com"));
@@ -119,6 +121,42 @@ test("a tab belongs to a site on that host or a subdomain, at a label boundary, 
   assert.ok(isSiteTabUrl("http://app.localhost:5173/", "localhost"));
   assert.ok(isSiteTabUrl("https://xn--mnchen-3ya.de/", "xn--mnchen-3ya.de"));
   assert.ok(isSiteTabUrl("https://münchen.de/", "xn--mnchen-3ya.de"));
+});
+
+test("the host comes from the address itself, not the platform URL: on React Native's regex URL a query holding an @ moves nothing", async () => {
+  const real = globalThis.URL;
+  globalThis.URL = class {
+    constructor(url) {
+      this._url = url;
+    }
+    get protocol() {
+      return /^([a-z][a-z0-9+.-]*:)/i.exec(this._url)?.[1] ?? "";
+    }
+    get hostname() {
+      return this._url.match(/^https?:\/\/(?:[^@]+@)?([^:/?#]+)/)?.[1] ?? "";
+    }
+    get username() {
+      return "";
+    }
+    get password() {
+      return "";
+    }
+  };
+  try {
+    const address = "https://miner.example/?user=alice@other.example";
+    assert.equal(new URL(address).hostname, "other.example", "React Native's URL (Libraries/Blob/URL.js) reads the wrong host here");
+    assert.ok(!isSiteTabUrl(address, "other.example"), "the tab isn't listed under the host in its query");
+    assert.ok(isSiteTabUrl(address, "miner.example"));
+    assert.equal(normalizeSite(address), "miner.example");
+    assert.equal(normalizeSite("https://miner.example/#a@other.example"), "miner.example");
+    const { windowId, profileId } = await setup();
+    const tab = openTab(windowId, address);
+    assert.deepEqual(siteTabIds(S(), profileId, "other.example"), []);
+    assert.deepEqual(siteTabIds(S(), profileId, "miner.example"), [tab]);
+    S().closeTabs([tab]);
+  } finally {
+    globalThis.URL = real;
+  }
 });
 
 test("New Live Folder › Site Tabs… asks for the site, starting from the active tab's host, and makes a sourceless folder named for it", async () => {

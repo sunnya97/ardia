@@ -1,7 +1,7 @@
 import { TAB_GROUP_COLORS } from "@ardia/core";
 import { isIncognitoProfile } from "../browser/model";
 import type { GroupColor } from "../browser/types";
-import { activateSiteTab, siteTabIds } from "../live/siteTabs";
+import { showSiteTab, siteTabIds } from "../live/siteTabs";
 import { normalizeSite } from "../live/siteHost";
 import { connectedSourcesOf, deleteLiveFolder, manualRefresh, newProfileLiveFolder, openLiveItem, refreshFolderWhile } from "../live/engine";
 import { hideItems, live, markRead, setRepoHidden, unhide, updateFolder } from "../live/store";
@@ -191,11 +191,13 @@ function setRepo(params: Record<string, unknown>, call: SocketCall) {
   return folderRow(live().folders[folder.id]!);
 }
 
-function openSiteTab(folder: LiveFolder, params: Record<string, unknown>) {
+async function openSiteTab(folder: LiveFolder, params: Record<string, unknown>) {
   if (params.window !== undefined || params.background !== undefined) throw new OpError("bad_request", "A siteTabs item is an open tab; it's shown where it is, without window or background.");
   const tabId = params.item as string;
-  if (!activateSiteTab(tabId, folder.profileId, folder.site)) throw new OpError("no_window", `There's no open tab ${String(params.item)} in that folder.`);
-  return { tab: tabId, window: now().tabs[tabId]!.windowId };
+  if (!siteTabIds(now(), folder.profileId, folder.site).includes(tabId)) throw new OpError("no_window", `There's no open tab ${String(params.item)} in that folder.`);
+  const shown = await showSiteTab(tabId, folder.profileId, folder.site);
+  if (!shown) throw new OpError("failed", "The tab could not be shown in its window.");
+  return shown;
 }
 
 function open(params: Record<string, unknown>) {

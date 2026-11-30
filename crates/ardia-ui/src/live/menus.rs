@@ -96,7 +96,7 @@ fn customize(folder: &ardia_state::live::LiveFolder, state: &LiveState, dark: bo
                 },
             )
             .icon(Icon::Photo)
-            .msg(Msg::People(PeopleMsg::OpenLiveIconPicker(id.clone())))
+            .msg(Msg::People(PeopleMsg::OpenLiveIconPicker(id)))
             .entry(),
             MenuEntry::submenu(
                 "live-color",

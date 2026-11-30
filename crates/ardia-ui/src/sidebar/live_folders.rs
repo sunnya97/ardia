@@ -774,7 +774,6 @@ fn site_tab_row(x: &Ctx, row: &SiteTabRow) -> AnyElement {
     );
     let menu = {
         let sink = Rc::clone(x.sink);
-        let folder = folder.clone();
         let tab = row.tab.clone();
         move |event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
             cx.stop_propagation();

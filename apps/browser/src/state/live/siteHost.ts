@@ -32,7 +32,12 @@ export function normalizeSite(input: unknown): string | null {
   return webHostOf(`https://${authority}/`);
 }
 
-export const webHostOfUrl = (url: string): string | null => (url ? webHostOf(url) : null);
+export function webHostOfUrl(url: string): string | null {
+  const authority = /^https?:\/\/([^/?#\\]+)/i.exec(url)?.[1];
+  if (!authority) return null;
+  const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
+  return webHostOf(`https://${hostPort}/`);
+}
 
 export function hostInSite(host: string | null, site: string): boolean {
   if (!host) return false;

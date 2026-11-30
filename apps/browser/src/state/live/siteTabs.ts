@@ -5,6 +5,7 @@ import { activeTabId, familyKeyOf, isIncognitoProfile } from "../browser/model";
 import type { Tab } from "../browser/types";
 import { hasPage } from "../tabs/pageSession";
 import { shares } from "../pins/pinShare";
+import { pinHandOffOf } from "../pins/pinHandoff";
 import { isRegularWindow } from "../windows/small";
 import { noteSiteTabActivation } from "../telemetry/liveSiteTabs";
 import { hostInSite, webHostOfUrl } from "./siteHost";
@@ -71,6 +72,18 @@ export function activateSiteTab(tabId: string, profileId: string, site: string |
   switchToTab(tabId);
   noteSiteTabActivation();
   return true;
+}
+
+export async function showSiteTab(tabId: string, profileId: string, site: string | null | undefined): Promise<{ tab: string; window: string } | null> {
+  const picked = useBrowser.getState().tabs[tabId];
+  if (!picked || !activateSiteTab(tabId, profileId, site)) return null;
+  const family = familyKeyOf(picked);
+  const handoff = pinHandOffOf(family);
+  if (handoff && !(await handoff)) return null;
+  const s = useBrowser.getState();
+  const shownId = activeTabId(s, picked.windowId);
+  const shown = shownId ? s.tabs[shownId] : undefined;
+  return shown && familyKeyOf(shown) === family ? { tab: shown.id, window: shown.windowId } : null;
 }
 
 export function activeSiteOf(windowId: string, s: BrowserState = useBrowser.getState()): string | null {
