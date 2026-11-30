@@ -9,6 +9,9 @@ import { ALERT_LEADS, nowBadgeEvent } from "../live/meetings";
 import { SOURCES } from "../live/sources";
 import { dismissNowBadge, live, markRead, markUnread, setRepoHidden, updateCalendarSettings, updateFolder } from "../live/store";
 import { folderRepos, setShowNewRepos, showAllRepos } from "../live/repoFilter";
+import { noteSiteTabsFolderCreated } from "../telemetry/liveSiteTabs";
+import { normalizeSite } from "../live/siteHost";
+import { activeSiteOf } from "../live/siteTabs";
 import { noteLiveFolderColorPick, noteLiveFolderWarningResolve, noteLiveRepoMenuPick } from "../telemetry/liveHides";
 import { consentToken } from "../telemetry/client";
 import type { ConsentToken } from "../telemetry/choice";
@@ -23,6 +26,8 @@ import { openIconPicker } from "./actions";
 import { activeTabId } from "../browser/model";
 import { hintWhen, sections, sep, withAlternate } from "./menuParts";
 
+const SITE_TABS_CHOICE = "live:siteTabs";
+
 export function newLiveFolderMenuItem(): MenuItem {
   return {
     id: "live",
@@ -31,6 +36,7 @@ export function newLiveFolderMenuItem(): MenuItem {
     children: [
       { id: "live:pullRequests", title: "Pull Requests", symbol: "arrow.triangle.pull" },
       { id: "live:documents", title: "Documents", symbol: "doc.text" },
+      { id: SITE_TABS_CHOICE, title: "Site Tabs…", symbol: "globe" },
     ],
   };
 }
@@ -38,8 +44,36 @@ export function newLiveFolderMenuItem(): MenuItem {
 export function runNewLiveFolder(windowId: string, choice: string): boolean {
   if (choice === "live:pullRequests") newLiveFolder(windowId, "pullRequests");
   else if (choice === "live:documents") newLiveFolder(windowId, "documents");
+  else if (choice === SITE_TABS_CHOICE) void newSiteTabsFolder(windowId, consentToken());
   else return false;
   return true;
+}
+
+const SITE_TABS_HINT = "Your open tabs on this site and its subdomains show up in the folder.";
+const SITE_TABS_INVALID = "Enter a website, like example.com or https://example.com.";
+
+const canHoldLiveFolder = (windowId: string) => {
+  const w = useBrowser.getState().windows[windowId];
+  return !!w && w.kind !== "private";
+};
+
+export async function newSiteTabsFolder(windowId: string, consent: ConsentToken | null): Promise<string | null> {
+  let value = activeSiteOf(windowId) ?? "";
+  let message = SITE_TABS_HINT;
+  while (canHoldLiveFolder(windowId)) {
+    const answer = await prompt({ title: "New Site Tabs Folder", message, value, placeholder: "example.com", confirmTitle: "Create", windowId });
+    if (answer == null) return null;
+    const site = normalizeSite(answer);
+    if (!site) {
+      value = answer;
+      message = SITE_TABS_INVALID;
+      continue;
+    }
+    const folderId = newLiveFolder(windowId, "siteTabs", { site });
+    if (folderId) noteSiteTabsFolderCreated(consent);
+    return folderId;
+  }
+  return null;
 }
 
 const FOLDER_OPTIONS = ["groupStacks", "showCompleted"] as const;
@@ -110,6 +144,17 @@ export function liveFolderMenuItems(folderId: string): MenuItem[] {
         },
       ]
     : [];
+  const customize: MenuItem = {
+    id: "customize",
+    title: "Customize",
+    symbol: "slider.horizontal.3",
+    children: [
+      { id: "rename", title: "Rename…", symbol: "pencil" },
+      { id: "icon", title: folder.icon ? "Change Icon…" : "Add Icon…", symbol: "photo" },
+      { id: "color", title: "Color", symbol: "paintpalette", children: folderColorItems(folder.color ?? null) },
+    ],
+  };
+  if (folder.kind === "siteTabs") return sections([customize], [{ id: "delete", title: "Delete Live Folder", symbol: "trash" }]);
   return sections(
     [s.status[folderId]?.error ? { id: FIX_ERROR_CHOICE, title: "Resolve Warning…", symbol: "exclamationmark.triangle" } : null],
     [
@@ -132,16 +177,7 @@ export function liveFolderMenuItems(folderId: string): MenuItem[] {
           { id: "settings", title: "Live Folder Settings…", symbol: "gearshape" },
         ],
       },
-      {
-        id: "customize",
-        title: "Customize",
-        symbol: "slider.horizontal.3",
-        children: [
-          { id: "rename", title: "Rename…", symbol: "pencil" },
-          { id: "icon", title: folder.icon ? "Change Icon…" : "Add Icon…", symbol: "photo" },
-          { id: "color", title: "Color", symbol: "paintpalette", children: folderColorItems(folder.color ?? null) },
-        ],
-      },
+      customize,
     ],
     [{ id: "delete", title: "Delete Live Folder", symbol: "trash" }],
   );

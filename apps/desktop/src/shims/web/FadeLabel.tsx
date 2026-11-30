@@ -33,6 +33,7 @@ export function FadeLabel({ text, fontSize = 13, weight = "regular", fontFamily,
         ref={field}
         style={{
           whiteSpace: "nowrap",
+          textAlign: "start",
           overflow: "hidden",
           textOverflow: "clip",
           paddingLeft: CELL_PADDING,

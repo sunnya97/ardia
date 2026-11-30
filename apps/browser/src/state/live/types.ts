@@ -1,7 +1,9 @@
 import type { GroupColor } from "../browser/types";
 
 export type LiveSourceId = "github" | "bitbucket" | "notion" | "confluence" | "gdrive";
-export type LiveFolderKind = "pullRequests" | "documents";
+export type LiveFolderKind = "pullRequests" | "documents" | "siteTabs";
+
+export const fetchesItems = (folder: LiveFolder | undefined) => !!folder && folder.kind !== "siteTabs";
 
 export type LiveFolder = {
   id: string;
@@ -18,6 +20,7 @@ export type LiveFolder = {
   showNewRepos: boolean;
   shownRepos: string[];
   createdAt: number;
+  site?: string;
   after?: string | null;
   color?: GroupColor | null;
 };

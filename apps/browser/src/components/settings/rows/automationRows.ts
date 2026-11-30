@@ -60,7 +60,7 @@ export const automationRows = {
           title: "Live folders",
           explained: true,
           description: "Right-click the sidebar and choose New Live Folder.",
-          keywords: ["new live folder", "hidden", "refresh", "stack", "stacked pull requests", "group stacked pull requests", "completed", "merged", "closed", "show completed pull requests"],
+          keywords: ["new live folder", "hidden", "refresh", "stack", "stacked pull requests", "group stacked pull requests", "completed", "merged", "closed", "show completed pull requests", "site tabs", "website", "domain"],
         },
         github: {
           title: "GitHub",
