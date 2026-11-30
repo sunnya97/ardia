@@ -1,0 +1,33 @@
+name: Site folder verification
+on:
+  push:
+    branches: [check/site-tab-folders]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 110
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      ARDIA_DATA_DIR: /tmp/ardia-site-tabs-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: site-tabs-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: site-tabs-v1-${{ hashFiles('Cargo.lock') }}-
+      - run: scripts/ci/metal-toolchain.sh
+      - run: scripts/agent/run --local --check -- cargo test --locked -p ardia-state --lib live::
+      - run: scripts/agent/run --local --check -- cargo test --locked -p ardia-ui --lib live
+      - run: scripts/agent/run --local --check -- cargo test --locked -p ardia-app --lib live::
+      - run: scripts/agent/run --local --check -- cargo clippy --locked --no-deps -p ardia-state -p ardia-ui -p ardia-app --all-targets -- -D warnings
