@@ -25,7 +25,7 @@ export function liveFolderKeep(rows: FolderRow[], strays: string[], activeTab: s
 
 export function liveFolderTabRows(s: BrowserState, l: LiveState, windowId: string, profileId: string, folderId: string): string[][] {
   const folder = l.folders[folderId];
-  if (!folder) return [];
+  if (!folder || folder.kind === "siteTabs") return [];
   const items = l.items[folderId] ?? [];
   const rows = folderRows(folder, items, l.showAll);
   const itemIds = new Set(items.map((i) => i.id));

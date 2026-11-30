@@ -55,12 +55,18 @@ export function LiveFoldersSection() {
   );
 }
 
+export function folderDescription(folder: Pick<LiveFolder, "kind" | "sources" | "id" | "site">, profileName: string): string {
+  if (folder.kind === "siteTabs") return `${profileName} · ${folder.site ? `Open tabs on ${folder.site}` : "No site set"}`;
+  return `${profileName} · ${folder.sources.map((s) => SOURCES[s].name).join(", ")} · ${statusText(folder.id)}`;
+}
+
 function FolderGroup({ folder, profileName }: { folder: LiveFolder; profileName: string }) {
+  const fetched = folder.kind !== "siteTabs";
   return (
     <Group>
-      <Row title={folder.name} description={`${profileName} · ${folder.sources.map((s) => SOURCES[s].name).join(", ")} · ${statusText(folder.id)}`}>
+      <Row title={folder.name} description={folderDescription(folder, profileName)}>
         <Box row gap="s">
-          <Button title="Refresh" onPress={() => void manualRefresh(folder.id)} />
+          {fetched ? <Button title="Refresh" onPress={() => void manualRefresh(folder.id)} /> : null}
           <Button title="Delete" kind="destructive" onPress={() => deleteLiveFolder(folder.id, { consent: consentToken() })} />
         </Box>
       </Row>

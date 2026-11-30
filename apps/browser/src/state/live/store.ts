@@ -5,6 +5,8 @@ import { repoKey, stackMembers } from "./rows";
 import type { CompletedItem, CompletionState, FolderStatus, LiveAccount, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId } from "./types";
 import { DEFAULT_COUNTDOWN_LEAD, keepDismissedNow, type DismissedNow } from "./meetings";
 import { sameList } from "../../lib/lists";
+import { FOLDER_DEFAULTS, FOLDER_OPTION_DEFAULTS, restoredFolders } from "./folderDefaults";
+import { siteFolderFields } from "./siteHost";
 
 type LiveConfig = {
   githubClientId: string;
@@ -71,13 +73,8 @@ const PERSISTED = ["folders", "folderOrder", "items", "known", "unread", "hidden
 const persistence = createLivePersistence(noteLiveSave);
 const saved = persistence.load() as Partial<LiveState>;
 
-const FOLDER_OPTION_DEFAULTS = { groupStacks: true, showCompleted: true, hiddenRepos: [] as string[], showNewRepos: true, shownRepos: [] as string[] } satisfies Partial<LiveFolder>;
-
-const withOptionDefaults = (folders: Record<string, LiveFolder> = {}) =>
-  Object.fromEntries(Object.entries(folders).map(([id, f]) => [id, { ...FOLDER_OPTION_DEFAULTS, ...f }]));
-
 export const useLive = create<LiveState>()(() => ({
-  folders: withOptionDefaults(saved.folders),
+  folders: restoredFolders(saved.folders),
   folderOrder: saved.folderOrder ?? [],
   items: saved.items ?? {},
   known: saved.known ?? {},
@@ -128,7 +125,7 @@ persistence.start((payload, invalidated = []) => {
     useLive.setState({
       ...(invalidated.length ? { completing } : {}),
       ...Object.fromEntries(PERSISTED.filter((key) => key in saved).map((key) => [key, saved[key]])),
-      folders: withOptionDefaults(saved.folders),
+      folders: restoredFolders(saved.folders),
       config: { ...DEFAULT_CONFIG, ...saved.config },
       calendar: { ...DEFAULT_CALENDAR, ...saved.calendar },
     });
@@ -138,12 +135,7 @@ export const liveRefreshClaims = { begin: (folderId: string) => persistence.begi
 export const beginLiveRefresh = (folderId: string) => liveRefreshClaims.begin(folderId);
 export const flushLive = () => persistence.flush();
 
-const FOLDER_DEFAULTS: Record<LiveFolderKind, { name: string; sources: LiveSourceId[] }> = {
-  pullRequests: { name: "Pull Requests", sources: ["github"] },
-  documents: { name: "Documents", sources: ["notion"] },
-};
-
-export function createFolder(profileId: string, kind: LiveFolderKind, sources?: LiveSourceId[]): string {
+export function createFolder(profileId: string, kind: LiveFolderKind, sources?: LiveSourceId[], site?: string): string {
   const id = persistence.newFolderId();
   const folder: LiveFolder = {
     id,
@@ -156,11 +148,12 @@ export function createFolder(profileId: string, kind: LiveFolderKind, sources?: 
     filters: { authored: true, reviewRequests: true },
     ...FOLDER_OPTION_DEFAULTS,
     createdAt: Date.now(),
+    ...(kind === "siteTabs" ? siteFolderFields(site) : {}),
   };
   setLive((s) => ({
     folders: { ...s.folders, [id]: folder },
     folderOrder: [...s.folderOrder, id],
-    status: { ...s.status, [id]: { state: "initializing", lastFetch: null, error: null } },
+    status: { ...s.status, [id]: { state: kind === "siteTabs" ? "idle" : "initializing", lastFetch: null, error: null } },
   }));
   return id;
 }

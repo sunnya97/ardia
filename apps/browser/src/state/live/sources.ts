@@ -294,5 +294,6 @@ export async function disconnect(source: LiveSourceId): Promise<boolean> {
 }
 
 export function liveFolderIcon(folder: LiveFolder): { site: string; icon: string | null } {
+  if (folder.kind === "siteTabs") return { site: "", icon: folder.icon ?? symbolIcon("globe") };
   return { site: SOURCES[folder.sources[0] ?? "github"].site, icon: folder.icon ?? (folder.sources.length > 1 && folder.kind === "documents" ? symbolIcon("doc.text") : null) };
 }

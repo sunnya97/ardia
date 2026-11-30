@@ -4,7 +4,8 @@ import { errorText, manualRefresh, statusText } from "../../state/live/engine";
 import { folderRows, type FolderRow } from "../../state/live/rows";
 import { updateFolder, useLive } from "../../state/live/store";
 import type { LiveItem } from "../../state/live/types";
-import { usePageProfileId, useTab } from "../../state/browser/hooks";
+import { useActiveTabId, usePageProfileId, useTab } from "../../state/browser/hooks";
+import { useSiteTabIds } from "../../state/live/siteTabs";
 import { useLiveActiveTab, useLiveStrays } from "../../state/sidebar/hooks";
 import { liveFolderKeep } from "../../state/sidebar/liveRows";
 import { Badge, Button, ContextMenuArea, clippedContinuousCorners, Dot, ink, space, Symbol, useHover } from "../ui";
@@ -30,6 +31,7 @@ import { SidebarRowSurface } from "./SidebarRow";
 import { FolderHeaderTitle } from "./FolderHeaderTitle";
 import { MoreRow, NoteRow, SectionTitle, StackRow } from "./LiveFolderRows";
 import { LiveItemRow } from "./LiveItemRow";
+import { SiteTabRow, siteTabRowKey } from "./SiteTabRow";
 import { CompletedFooter, useCompletedShown } from "./CompletedFooter";
 import { entryKey } from "../../state/sidebar/entryKey";
 
@@ -47,6 +49,12 @@ const SPINNER_GLYPH = { width: 14, height: 14, transform: [{ translateX: -REFRES
 const SPINNER_GLYPH_UNSHIFTED = { width: 14, height: 14 } as const;
 
 export const LiveFolderBlock = memo(function LiveFolderBlock({ folderId, windowId }: { folderId: string; windowId: string }) {
+  const kind = useLive((s) => s.folders[folderId]?.kind);
+  if (!kind) return null;
+  return kind === "siteTabs" ? <SiteTabsFolderBlock folderId={folderId} windowId={windowId} /> : <FetchedFolderBlock folderId={folderId} windowId={windowId} />;
+});
+
+function FetchedFolderBlock({ folderId, windowId }: { folderId: string; windowId: string }) {
   const tokens = useSidebarTokens();
   const folder = useLive((s) => s.folders[folderId]);
   const items = useLive((s) => s.items[folderId] ?? EMPTY);
@@ -78,21 +86,70 @@ export const LiveFolderBlock = memo(function LiveFolderBlock({ folderId, windowI
   if (completed) entries.push({ key: "completed", node: <CompletedFooter folderId={folderId} windowId={windowId} /> });
   const keep = liveFolderKeep(rows, strays, activeTab, activeItem);
 
+  return <FolderBox folderId={folderId} windowId={windowId} collapsed={collapsed} count={items.length} fill={fill} stroke={stroke} wrapper={wrapper} handle={handle} headerRef={headerRef} boxHover={box.hoverProps} boxOpacity={boxOpacity} fold={fold} entries={entries} keep={keep} />;
+}
+
+function SiteTabsFolderBlock({ folderId, windowId }: { folderId: string; windowId: string }) {
+  const tokens = useSidebarTokens();
+  const color = useLive((s) => s.folders[folderId]?.color);
+  const savedCollapsed = useLive((s) => !!s.folders[folderId]?.collapsed);
+  const profileId = useLive((s) => s.folders[folderId]?.profileId ?? "");
+  const site = useLive((s) => s.folders[folderId]?.site ?? null);
+  const tabIds = useSiteTabIds(profileId, site);
+  const activeId = useActiveTabId();
+  const activeTab = activeId && tabIds.includes(activeId) ? activeId : null;
+  const folded = useDragFolded(entryKey("live", folderId));
+  const collapsed = folded || savedCollapsed;
+  const fold = useFold(collapsed);
+  const foldedHeight = () => GROUP_BORDER * 2 + layout.rowHeight + (activeTab ? layout.rowHeight + PAD : 0);
+  const { wrapper, handle, headerRef } = useDragItem(entryKey("live", folderId), { kind: "live", tabIds: NONE, section: "pinnedGroups", liveFolderId: folderId, collapsed: savedCollapsed, foldedHeight });
+  const box = useGroupHover(windowId, `livefolder|${folderId}`);
+  const boxOpacity = useHoverFade(box.hovered || groupBoxAtRest(color));
+  const { fill, stroke } = groupSurface(color, tokens);
+  const entries: FoldEntry[] = site && tabIds.length
+    ? tabIds.map((tabId) => ({ key: siteTabRowKey(tabId), node: <SiteTabRow folderId={folderId} tabId={tabId} profileId={profileId} site={site} windowId={windowId} /> }))
+    : [{ key: "note", node: <NoteRow text={site ? SITE_TABS_EMPTY : SITE_TABS_NO_SITE} /> }];
+  const keep = activeTab ? siteTabRowKey(activeTab) : null;
+
+  return <FolderBox folderId={folderId} windowId={windowId} collapsed={collapsed} count={tabIds.length} fill={fill} stroke={stroke} wrapper={wrapper} handle={handle} headerRef={headerRef} boxHover={box.hoverProps} boxOpacity={boxOpacity} fold={fold} entries={entries} keep={keep} />;
+}
+
+export const SITE_TABS_EMPTY = "Tabs you open on this site show up here";
+export const SITE_TABS_NO_SITE = "This folder has no site; delete it and make a new one";
+
+type DragParts = ReturnType<typeof useDragItem>;
+
+function FolderBox({ folderId, windowId, collapsed, count, fill, stroke, wrapper, handle, headerRef, boxHover, boxOpacity, fold, entries, keep }: {
+  folderId: string;
+  windowId: string;
+  collapsed: boolean;
+  count: number;
+  fill: string;
+  stroke: string;
+  wrapper: DragParts["wrapper"];
+  handle: DragParts["handle"];
+  headerRef: DragParts["headerRef"];
+  boxHover: ReturnType<typeof useGroupHover>["hoverProps"];
+  boxOpacity: ReturnType<typeof useHoverFade>;
+  fold: ReturnType<typeof useFold>;
+  entries: FoldEntry[];
+  keep: string | null;
+}) {
   return (
     <Animated.View ref={wrapper.ref} style={wrapper.style}>
-      <View {...box.hoverProps} style={BOX_ROOM}>
+      <View {...boxHover} style={BOX_ROOM}>
         <Animated.View
           pointerEvents="none"
           style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, ...clippedContinuousCorners(GROUP_RADIUS), backgroundColor: fill, borderWidth: GROUP_BORDER, borderColor: stroke, opacity: boxOpacity }}
         />
         <View ref={headerRef} {...handle} style={HEADER_ROOM}>
-          <FolderHeader folderId={folderId} windowId={windowId} collapsed={collapsed} />
+          <FolderHeader folderId={folderId} windowId={windowId} collapsed={collapsed} count={count} />
         </View>
         <Fold fold={fold} collapsed={collapsed} entries={entries} keep={keep} padBottom={PAD} />
       </View>
     </Animated.View>
   );
-});
+}
 
 function FolderRowView({ row, folderId, windowId }: { row: FolderRow; folderId: string; windowId: string }) {
   switch (row.kind) {
@@ -117,17 +174,17 @@ function FolderNote({ folderId, windowId }: { folderId: string; windowId: string
   return <NoteRow text={kind === "pullRequests" ? "No open pull requests" : "No recent documents"} />;
 }
 
-function FolderHeader({ folderId, windowId, collapsed }: { folderId: string; windowId: string; collapsed: boolean }) {
+function FolderHeader({ folderId, windowId, collapsed, count }: { folderId: string; windowId: string; collapsed: boolean; count: number }) {
   const theme = useTheme();
   const tokens = useSidebarTokens();
   const colors = useLiveColors();
   const folder = useLive((s) => s.folders[folderId]);
-  const count = useLive((s) => s.items[folderId]?.length ?? 0);
   const unread = useLive((s) => (s.unread[folderId]?.length ?? 0) > 0);
-  const status = useLive((s) => s.status[folderId]);
+  const fetched = folder?.kind !== "siteTabs";
+  const status = useLive((s) => (fetched ? s.status[folderId] : undefined));
   const { hovered, hoverProps } = useHover();
   const updating = status?.state === "updating" || status?.state === "initializing";
-  const refreshShown = hovered && !updating;
+  const refreshShown = fetched && hovered && !updating;
   const refreshOpacity = useHoverFade(refreshShown);
   const [restOpacity] = useState(() => Animated.subtract(1, refreshOpacity));
   const squish = useSquish("row");
@@ -168,7 +225,7 @@ function FolderHeader({ folderId, windowId, collapsed }: { folderId: string; win
                     ) : null}
                   </Animated.View>
                 ) : null}
-                {updating ? null : (
+                {updating || !fetched ? null : (
                   <Animated.View pointerEvents={refreshShown ? "auto" : "none"} style={[REFRESH_OVER, { opacity: refreshOpacity }]}>
                     <RefreshButton spinning={false} tooltip={statusText(folderId)} onPress={() => void manualRefresh(folderId)} />
                   </Animated.View>
