@@ -1,0 +1,46 @@
+name: Verify Site Tabs
+on:
+  push:
+    branches: [agent-check/site-tab-folders]
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      ARDIA_DATA_DIR: /tmp/ardia-site-tabs-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the feature commit
+        run: git checkout --detach HEAD^1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: site-tabs-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: site-tabs-v1-${{ hashFiles('Cargo.lock') }}-
+      - run: |
+          scripts/ci/metal-toolchain.sh
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/typescript" typescript@5.9.3
+          echo "TYPESCRIPT_DIR=$RUNNER_TEMP/typescript/node_modules/typescript" >> "$GITHUB_ENV"
+      - run: scripts/agent/run --local --check -- scripts/gpui-checks.sh --touched fmt clippy test schema
+      - name: Publish the checked feature branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/agent/guard-launch --install
+          gh auth setup-git
+          git push origin HEAD:refs/heads/feature/site-tab-folders
