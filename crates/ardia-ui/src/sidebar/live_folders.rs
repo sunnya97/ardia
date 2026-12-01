@@ -1841,11 +1841,11 @@ mod ui_tests {
             .expect("window")
             .profile_id
             .clone();
-        let tabs: Vec<TabId> = (0..=rows::PAGE_SIZE)
-            .map(|n| browser.new_tab(cx, &format!("https://example.com/{n}")))
-            .collect();
-        let last = tabs.last().cloned().expect("tabs");
-        browser.act(cx, Action::ActivateTab { tab: last.clone() });
+        for n in 0..rows::PAGE_SIZE {
+            browser.new_tab(cx, &format!("https://example.com/{n}"));
+        }
+        let last = browser.new_tab(cx, "https://example.com/last");
+        assert_eq!(browser.active(), last);
         let mut live = LiveState::default();
         let folder = live
             .create_site_folder("lf-idle".into(), profile.as_str(), "example.com", 0)
@@ -1855,7 +1855,7 @@ mod ui_tests {
         cx.run_until_parked();
         assert_eq!(
             published_site_tabs(&folder).map(|rows| rows.len()),
-            Some(tabs.len()),
+            Some(rows::PAGE_SIZE + 1),
             "a new folder reaches the sidebar from the live hub's signal alone"
         );
 
