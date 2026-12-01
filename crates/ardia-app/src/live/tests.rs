@@ -378,7 +378,7 @@ fn a_site_tabs_folder_never_fetches_and_reveals_the_owning_window() {
     });
     let _ = taken("live_site_tabs_folders_created");
     hub.command(LiveCommand::CreateSiteFolder {
-        window: private.clone(),
+        window: private,
         site: "example.com".into(),
         name: None,
     });
@@ -682,7 +682,7 @@ fn revealing_a_frozen_shared_top_app_returns_the_tab_its_window_shows() {
         .reveal_site_tab("lf-top", copy.tab.as_str())
         .expect("revealed");
     let state = store.snapshot();
-    assert_eq!(shown, (holder.clone(), work_window.clone()));
+    assert_eq!(shown, (holder, work_window.clone()));
     assert_eq!(
         state.windows[&work_window].active_tab(),
         Some(&shown.0),

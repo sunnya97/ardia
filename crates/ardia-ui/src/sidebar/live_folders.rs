@@ -1986,7 +1986,7 @@ mod ui_tests {
         browser.act(
             cx,
             Action::UpdatePage {
-                tab: home.clone(),
+                tab: home,
                 update: ardia_state::PageUpdate {
                     url: Some("https://other.test/".into()),
                     ..ardia_state::PageUpdate::default()
@@ -1996,12 +1996,12 @@ mod ui_tests {
         browser.act(
             cx,
             Action::CloseTabs {
-                tabs: vec![far.clone()],
+                tabs: vec![far],
                 last_closes_window: false,
             },
         );
         browser.redraw(cx);
-        assert_eq!(ids(published_site_tabs(&folder)), vec![twin.clone()]);
+        assert_eq!(ids(published_site_tabs(&folder)), vec![twin]);
         publish(LiveFeed::default());
     }
 }
