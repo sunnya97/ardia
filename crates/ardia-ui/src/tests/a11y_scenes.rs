@@ -380,6 +380,36 @@ pub fn live_folders(cx: &mut TestAppContext) -> Vec<Node> {
     nodes
 }
 
+pub fn site_tabs(cx: &mut TestAppContext) -> Vec<Node> {
+    let browser = Browser::open(cx);
+    let other = browser
+        .host
+        .open_window(WindowKind::Main, Some("https://reading.test/article"))
+        .expect("a second window");
+    let state = browser.state();
+    let remote = state.active_tab(other.as_str()).expect("its tab");
+    browser.act(
+        cx,
+        Action::RenameTab {
+            tab: remote.id.clone(),
+            title: Some("Remote reading tab".into()),
+        },
+    );
+    let mut live = ardia_state::live::LiveState::default();
+    live.create_site_folder(
+        "lf-site".into(),
+        remote.profile_id.as_str(),
+        "reading.test",
+        0,
+    )
+    .expect("a site folder");
+    browser.host.set_live(live);
+    browser.redraw(cx);
+    let nodes = tree(cx, browser.handle.into());
+    crate::sidebar::live_folders::publish(Default::default());
+    nodes
+}
+
 pub fn shared_folder(cx: &mut TestAppContext) -> Vec<Node> {
     let browser = Browser::open(cx);
     let first = titled(&browser, cx, "https://one.example", "First Page");

@@ -1842,13 +1842,13 @@ mod ui_tests {
             .profile_id
             .clone();
         for n in 0..rows::PAGE_SIZE {
-            browser.new_tab(cx, &format!("https://example.com/{n}"));
+            browser.new_tab(cx, &format!("https://reading.test/{n}"));
         }
-        let last = browser.new_tab(cx, "https://example.com/last");
+        let last = browser.new_tab(cx, "https://reading.test/last");
         assert_eq!(browser.active(), last);
         let mut live = LiveState::default();
         let folder = live
-            .create_site_folder("lf-idle".into(), profile.as_str(), "example.com", 0)
+            .create_site_folder("lf-idle".into(), profile.as_str(), "reading.test", 0)
             .expect("a site folder");
 
         browser.host.set_live(live.clone());
@@ -1896,7 +1896,7 @@ mod ui_tests {
             .clone();
         let mut live = LiveState::default();
         let folder = live
-            .create_site_folder("lf-s".into(), profile.as_str(), "example.com", 0)
+            .create_site_folder("lf-s".into(), profile.as_str(), "reading.test", 0)
             .expect("a site folder");
         live.update_folder(&folder, |f| f.name = "Reading".into());
         browser.host.set_live(live);
@@ -1904,15 +1904,11 @@ mod ui_tests {
         assert_eq!(published_site_tabs(&folder), Some(Vec::new()));
         assert!(browser.bounds(cx, "live-sitetab-row").is_none());
 
-        let home = browser.new_tab(cx, "https://example.com/home");
-        let twin = browser.new_tab(cx, "https://example.com/home");
-        browser.new_tab(cx, "https://example.com.evil.test/home");
-        browser.new_tab(cx, "https://notexample.com/");
         let other = browser
             .host
             .open_window(
                 ardia_state::windows::WindowKind::Main,
-                Some("https://docs.example.com/someone"),
+                Some("https://docs.reading.test/someone"),
             )
             .expect("a second window");
         let far = browser
@@ -1920,26 +1916,7 @@ mod ui_tests {
             .window(other.as_str())
             .and_then(|w| w.tab_ids.first().cloned())
             .expect("its tab");
-        browser
-            .host
-            .open_window(
-                ardia_state::windows::WindowKind::Incognito,
-                Some("https://example.com/private"),
-            )
-            .expect("a private window");
         browser.redraw(cx);
-        let ids = |rows: Option<Vec<SiteTabRow>>| -> Vec<TabId> {
-            rows.unwrap_or_default()
-                .into_iter()
-                .map(|r| r.tab)
-                .collect()
-        };
-        assert_eq!(
-            ids(published_site_tabs(&folder)),
-            vec![home.clone(), twin.clone(), far.clone()]
-        );
-        assert!(browser.bounds(cx, "live-sitetab-row").is_some());
-
         browser.host.take_calls();
         browser.click(cx, "live-sitetab-row");
         let calls = browser.host.calls();
@@ -1954,7 +1931,7 @@ mod ui_tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(opened, vec![(folder.clone(), home.as_str().to_owned())]);
+        assert_eq!(opened, vec![(folder.clone(), far.as_str().to_owned())]);
         assert!(
             !calls.iter().any(|call| matches!(
                 call,
@@ -1962,6 +1939,30 @@ mod ui_tests {
             )),
             "a site tabs folder never fetches"
         );
+
+        let home = browser.new_tab(cx, "https://reading.test/home");
+        let twin = browser.new_tab(cx, "https://reading.test/home");
+        browser.new_tab(cx, "https://reading.test.evil.test/home");
+        browser.new_tab(cx, "https://notreading.test/");
+        browser
+            .host
+            .open_window(
+                ardia_state::windows::WindowKind::Incognito,
+                Some("https://reading.test/private"),
+            )
+            .expect("a private window");
+        browser.redraw(cx);
+        let ids = |rows: Option<Vec<SiteTabRow>>| -> Vec<TabId> {
+            rows.unwrap_or_default()
+                .into_iter()
+                .map(|r| r.tab)
+                .collect()
+        };
+        assert_eq!(
+            ids(published_site_tabs(&folder)),
+            vec![home.clone(), twin.clone(), far.clone()]
+        );
+        assert!(browser.bounds(cx, "live-sitetab-row").is_some());
 
         browser.act(
             cx,
