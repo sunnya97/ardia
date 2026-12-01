@@ -834,13 +834,7 @@ impl LiveHub {
         let state = store.snapshot();
         let found = ardia_state::live::site_tabs::find_in(&state, &folder, tab)?;
         let shown = ardia_state::live::site_tabs::shown_on_activation(&state, &found);
-        let activated = self.run_action(
-            store,
-            Action::ActivateTab {
-                tab: found.tab.clone(),
-            },
-        );
-        if !activated {
+        if !self.run_action(store, Action::ActivateTab { tab: found.tab }) {
             return None;
         }
         if store.snapshot().focus_order.first() != Some(&shown.window) {
