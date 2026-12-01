@@ -1,0 +1,43 @@
+name: Verify Site Tabs desktop UI
+on:
+  push:
+    branches: [agent-check/site-tab-folders-desktop]
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d8a6824c8bb47da6e84f535ec23938f6e1f8149d
+          persist-credentials: false
+      - name: Report pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$(git rev-parse HEAD)" -f state=pending -f context="Site Tabs / shared desktop" -f description="Running conventions, Linux UI checks and the Windows WebUI build" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+      - uses: ./.github/actions/linux-setup
+      - name: Repository conventions
+        run: node apps/browser/src/conventions.test.mjs
+      - name: Build Windows WebUI
+        if: ${{ !cancelled() }}
+        run: pnpm -C apps/desktop build:win
+      - name: Linux UI checks
+        if: ${{ !cancelled() }}
+        run: scripts/linux/ci-checks.sh --part ui --shard 1/1 --logs "$RUNNER_TEMP/checks"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: desktop-check-logs
+          path: ${{ runner.temp }}/checks
+      - name: Report result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          if [[ "$RESULT" = success ]]; then state=success; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$(git rev-parse HEAD)" -f "state=$state" -f context="Site Tabs / shared desktop" -f description="Repository conventions, Linux UI checks and the Windows WebUI build" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
