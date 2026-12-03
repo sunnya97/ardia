@@ -1,0 +1,145 @@
+name: Verify Site Tabs browser and repository checks
+on:
+  push:
+    branches: [agent-check/site-tab-folders-desktop]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: typecheck, tests and Mac bundle
+    concurrency:
+      group: checks-code-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d8a6824c8bb47da6e84f535ec23938f6e1f8149d
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Tests that need no Mac, the browser's aside
+        if: ${{ !cancelled() }}
+        run: pnpm run test:portable:packages --filter=!@ardia/browser
+      - name: The tests of the Mac packages that need no Mac
+        if: ${{ !cancelled() }}
+        run: pnpm run test:portable:mac
+      - name: Store simulator, the CI seed set
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @ardia/browser sim
+      - name: Bundle the Mac app's JavaScript as a release build does
+        id: bundle
+        if: ${{ !cancelled() }}
+        working-directory: apps/browser
+        run: |
+          npx react-native bundle --platform macos --entry-file index.js --dev false --minify false --reset-cache --bundle-output "$RUNNER_TEMP/main.jsbundle" --assets-dest "$RUNNER_TEMP/assets"
+          ls -l "$RUNNER_TEMP/main.jsbundle"
+      - name: Compile the bundle with Hermes
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        run: |
+          hermesc=$(find node_modules -path '*linux64-bin/hermesc' -type f | head -1)
+          [ -n "$hermesc" ] || { echo "::error::no Linux hermesc under node_modules"; exit 1; }
+          echo "compiling with $hermesc"
+          "$hermesc" -emit-binary -O -out "$RUNNER_TEMP/main.hbc" "$RUNNER_TEMP/main.jsbundle"
+          ls -l "$RUNNER_TEMP/main.hbc"
+
+  browser:
+    name: browser tests, share ${{ matrix.shard }} of 6
+    concurrency:
+      group: checks-browser-${{ matrix.shard }}-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d8a6824c8bb47da6e84f535ec23938f6e1f8149d
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The TSX this share transpiled last time
+        id: tsx
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/browser/node_modules/.cache/ardia-test-tsx
+          key: ardia-test-tsx-${{ matrix.shard }}-of-6-${{ hashFiles('apps/browser/src/test-loader.mjs', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: ardia-test-tsx-${{ matrix.shard }}-of-6-${{ hashFiles('apps/browser/src/test-loader.mjs', 'pnpm-lock.yaml') }}-
+      - name: The uBlock Origin release ubo.sh pins
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/browser/node_modules/.cache/ublock/*.zip
+          key: ublock-${{ hashFiles('packages/ardiacore/scripts/ubo.sh') }}
+      - name: This share of the browser's tests
+        env:
+          NODE_OPTIONS: --test-shard=${{ matrix.shard }}/6
+        run: pnpm --filter @ardia/browser test
+      - name: Keep the TSX for the next run on main
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.tsx.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/browser/node_modules/.cache/ardia-test-tsx
+          key: ardia-test-tsx-${{ matrix.shard }}-of-6-${{ hashFiles('apps/browser/src/test-loader.mjs', 'pnpm-lock.yaml') }}-${{ github.sha }}
+
+  repo:
+    name: repository, vouch and stale tests
+    concurrency:
+      group: checks-repo-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d8a6824c8bb47da6e84f535ec23938f6e1f8149d
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Repository tests
+        run: node --run test:root
+      - name: Vouch and stale tests
+        if: ${{ !cancelled() }}
+        run: node --test .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs
+
+  linked:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the linked issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api graphql -f query='{repository(owner:"sunnya97", name:"ardia"){pullRequest(number:2){closingIssuesReferences(first:10){nodes{number}}}}}' --jq '.data.repository.pullRequest.closingIssuesReferences.nodes[].number' | grep -Fx 1
+    permissions:
+      issues: read
+      pull-requests: read
+  report:
+    if: always()
+    needs: [check, browser, repo, linked]
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          state=failure
+          if jq -e 'all(.[]; . == "success")' <<< "$RESULTS"; then state=success; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/d8a6824c8bb47da6e84f535ec23938f6e1f8149d" -f "state=$state" -f context="Site Tabs / browser and repository checks" -f description="Browser shards, portable checks, Mac JS bundle, repo tests and issue link" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
