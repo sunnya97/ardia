@@ -202,7 +202,7 @@ pub fn site_tab_rows(state: &BrowserState, profile: &str, site: &str) -> Vec<Sit
         .map(|t| SiteTabRow {
             tab: t.id.clone(),
             window: t.window_id.clone(),
-            title: t.label(),
+            title: t.display_title(),
             url: t.url.clone(),
             favicon: t.favicon.clone(),
             custom_icon: t.custom_icon.clone(),
