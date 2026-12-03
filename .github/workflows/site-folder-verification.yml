@@ -1,0 +1,155 @@
+name: Verify Site Tabs
+on:
+  push:
+    branches: [agent-check/site-tab-folders]
+permissions:
+  contents: write
+  statuses: write
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    outputs:
+      head: ${{ steps.pr.outputs.head }}
+    steps:
+      - name: Record the PR head
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/site-tab-folders" --jq '.object.sha')
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$head" -f state=pending -f context="Site Tabs / native verification" -f description="Checking native GPUI changes before publishing" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+  verify:
+    needs: start
+    outputs:
+      published: ${{ steps.publish.outputs.head }}
+    runs-on: macos-26-intel
+    timeout-minutes: 150
+    env:
+      RUST_TEST_THREADS: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      ARDIA_DATA_DIR: /tmp/ardia-site-tabs-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the feature commit
+        run: git checkout --detach HEAD^1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare signed test executables on Intel
+        run: |
+          system_profiler SPDisplaysDataType
+          cat > "$RUNNER_TEMP/run-test" <<'SH'
+          #!/bin/bash
+          set -eu
+          if ! codesign --display "$1" 2>/dev/null; then codesign --sign - "$1"; fi
+          exec "$@"
+          SH
+          chmod 700 "$RUNNER_TEMP/run-test"
+          echo "CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER=$RUNNER_TEMP/run-test" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: site-tabs-intel-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: site-tabs-intel-v1-${{ hashFiles('Cargo.lock') }}-
+      - run: |
+          scripts/ci/metal-toolchain.sh
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/typescript" typescript@5.9.3
+          echo "TYPESCRIPT_DIR=$RUNNER_TEMP/typescript/node_modules/typescript" >> "$GITHUB_ENV"
+      - run: scripts/agent/run --local --check -- scripts/gpui-checks.sh --touched fmt test clippy schema
+        id: native
+      - name: Collect remaining Clippy diagnostics if verification fails
+        if: failure() && steps.native.outcome == 'failure'
+        run: scripts/agent/run --local --check -- cargo clippy --keep-going --locked --no-deps -p ardia-app -p ardia-ui -p ardia-state -p ardia-telemetry --all-targets -- -D warnings
+      - name: Save compiled dependencies
+        if: always() && !cancelled()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: site-tabs-intel-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+      - name: Publish the checked feature branch
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/agent/guard-launch --install
+          gh auth setup-git
+          git push origin HEAD:refs/heads/feature/site-tab-folders
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  report:
+    runs-on: ubuntu-24.04
+    if: always() && needs.start.result == 'success'
+    needs: [start, verify, baseline]
+    steps:
+      - name: Report the native verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_HEAD: ${{ needs.start.outputs.head }}
+          RESULT: ${{ needs.verify.result }}
+        run: |
+          if [[ "$RESULT" = success ]]; then
+            state=success
+            description="Native checks passed and the checked branch was published"
+          else
+            state=failure
+            description="Native branch verification or publication did not finish"
+          fi
+          report() {
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$1" -f "state=$state" -f context="Site Tabs / native verification" -f "description=$description" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          }
+          report "$PREVIOUS_HEAD"
+          if [[ "$state" = success ]]; then report "${{ needs.verify.outputs.published }}"; fi
+  baseline:
+    runs-on: macos-26-intel
+    permissions:
+      contents: read
+    timeout-minutes: 150
+    env:
+      RUST_TEST_THREADS: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      ARDIA_DATA_DIR: /tmp/ardia-site-tabs-baseline
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2ad947c4bec4becad71e5556c5d47ff8196434b8
+          persist-credentials: false
+      - name: Prepare signed test executables on Intel
+        run: |
+          system_profiler SPDisplaysDataType
+          cat > "$RUNNER_TEMP/run-test" <<'SH'
+          #!/bin/bash
+          set -eu
+          if ! codesign --display "$1" 2>/dev/null; then codesign --sign - "$1"; fi
+          exec "$@"
+          SH
+          chmod 700 "$RUNNER_TEMP/run-test"
+          echo "CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER=$RUNNER_TEMP/run-test" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: site-tabs-intel-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: site-tabs-intel-v1-${{ hashFiles('Cargo.lock') }}-
+      - run: scripts/ci/metal-toolchain.sh
+      - name: Check the same four crates on the clean PR base
+        run: |
+          find crates/ardia-{app,ui,state,telemetry} -type f -name '*.rs' -exec touch {} +
+          scripts/agent/run --local --check -- cargo test --locked --no-fail-fast -p ardia-app -p ardia-state -p ardia-ui -p ardia-telemetry
