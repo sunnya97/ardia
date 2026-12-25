@@ -5,6 +5,7 @@ use ardia_state::ids::TabId;
 
 use crate::coordinator::AppCoordinator;
 
+mod management;
 mod shims;
 
 use shims::installed_app_matching;
@@ -102,7 +103,9 @@ impl AppCoordinator {
     fn tell_installed_apps_changed(&self) {
         self.post(|c| {
             c.note_menu_change();
-            c.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
+            c.signal.emit(
+                ardia_ui::host_data::HostTopics::PAGE | ardia_ui::host_data::HostTopics::SYNC,
+            );
         });
     }
 

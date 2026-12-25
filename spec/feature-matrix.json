@@ -139,6 +139,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "installed-web-apps": {
+      "title": "Manage sites installed as apps",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "tracked:#13143",
+      "linux": "tracked:#13143",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
     "link-peek": {
       "title": "Link Peek overlay",
       "core": "platform-native",

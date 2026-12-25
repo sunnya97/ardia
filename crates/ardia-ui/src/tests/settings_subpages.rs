@@ -1921,3 +1921,52 @@ fn a_checkbox_row_caption_lines_up_with_the_checkbox_label(cx: &mut TestAppConte
         crate::primitives::controls::check_label_inset()
     );
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn installed_apps_can_be_opened_shown_and_managed_from_settings(cx: &mut TestAppContext) {
+    use crate::settings::subpages::installed_apps::{InstalledAppAction, OPEN_INSTALLED_APPS};
+
+    let (host, handle) = settings(cx);
+    click(cx, handle.into(), "settings-pane:Tabs");
+    send(cx, handle, OPEN_INSTALLED_APPS);
+    assert_eq!(detail(cx, handle), Some(Detail::InstalledApps));
+    assert!(shown(cx, handle.into(), "installed-apps-none"));
+
+    let path = "/Users/me/Applications/Chromium Apps.localized/Chat: Work.app";
+    host.set_settings_value(
+        SettingsQuery::InstalledApps,
+        json!([
+            {"name": "Chat: Work", "path": path, "url": "https://chat.example", "profile": "default"},
+            {"name": "No path", "url": "https://broken.example", "profile": "default"}
+        ]),
+    );
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert!(!shown(cx, handle.into(), "installed-apps-none"));
+    assert!(shown(cx, handle.into(), "installed-app:Chat: Work"));
+    assert!(!shown(cx, handle.into(), "installed-app:No path"));
+
+    for (key, action) in [
+        ("open", InstalledAppAction::Open),
+        ("reveal", InstalledAppAction::Reveal),
+        ("manage", InstalledAppAction::Manage),
+    ] {
+        send(
+            cx,
+            handle,
+            &format!("settings:sub:installedApp:{key}:{path}"),
+        );
+        assert!(host.settings_calls().contains(&SettingsCall::InstalledApp {
+            path: path.into(),
+            action,
+        }));
+    }
+    let asked = host.settings_calls().len();
+    send(
+        cx,
+        handle,
+        &format!("settings:sub:installedApp:erase:{path}"),
+    );
+    assert_eq!(host.settings_calls().len(), asked);
+}

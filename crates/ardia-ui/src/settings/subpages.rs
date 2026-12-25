@@ -1,4 +1,6 @@
 mod address_rows;
+pub mod installed_apps;
+mod site_icon;
 
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
@@ -45,6 +47,7 @@ pub const DETAILS_ICON: f32 = 48.0;
 pub const EMPTY_TOP: f32 = 40.0;
 
 pub use super::navigation::{Detail, Preferences};
+pub(crate) use site_icon::site_icon;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sheet {
@@ -118,6 +121,7 @@ pub struct SubState {
     pub import_status: Option<String>,
     pub export_status: Option<String>,
     pub site_status: Option<(String, String)>,
+    pub installed_apps_note: Option<&'static str>,
     pub bookmarks_status: Option<String>,
     pub bookmarks_busy: bool,
     pub list_input: Option<Entity<TextInput>>,
@@ -207,6 +211,7 @@ pub fn prepare_detail(
     view.sub.import_status = None;
     view.sub.export_status = None;
     view.sub.site_status = None;
+    view.sub.installed_apps_note = None;
     if detail == Some(&Detail::Passwords) {
         let search = view
             .sub
@@ -272,6 +277,7 @@ pub fn blocks(view: &SettingsWindowView) -> Option<Vec<Block>> {
         }
         Detail::FilterLists => crate::settings::general_subpages::filter_lists_page(view),
         Detail::CrashDetails => crate::settings::general_subpages::crash_details_page(view),
+        Detail::InstalledApps => installed_apps::page(view),
         Detail::Plugin(name) => crate::settings::extras::plugin_page(view, &name),
         detail => profile_detail(view, detail)?,
     };
@@ -292,7 +298,11 @@ fn profile_detail(view: &SettingsWindowView, detail: Detail) -> Option<AnyElemen
         Detail::SiteSearch => site_search_page(view),
         Detail::OtherEngines => other_engines_page(view),
         Detail::Extension(id) => extension_page(view, &profile, &id),
-        Detail::Preferences(_) | Detail::FilterLists | Detail::CrashDetails | Detail::Plugin(_) => {
+        Detail::Preferences(_)
+        | Detail::FilterLists
+        | Detail::CrashDetails
+        | Detail::InstalledApps
+        | Detail::Plugin(_) => {
             return None;
         }
     })
@@ -386,29 +396,6 @@ fn toggle_control(
                 .disabled(disabled)
                 .on_toggle(move |value, window, cx| emit.send(msg(value), window, cx)),
         )
-        .into_any_element()
-}
-
-pub(crate) fn site_icon(
-    view: &SettingsWindowView,
-    profile: &ProfileId,
-    url: &str,
-    side: f32,
-) -> AnyElement {
-    let p = view.look.p;
-    let favicon = match view.host.page_favicon(profile, url) {
-        Some(image) => crate::primitives::favicon::Favicon::Image(image),
-        None => crate::primitives::favicon::favicon_of(url, None, None, ""),
-    };
-    div()
-        .flex_none()
-        .size(px(20.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(crate::primitives::favicon::render_favicon(
-            &favicon, side, &p,
-        ))
         .into_any_element()
 }
 
@@ -2539,7 +2526,9 @@ pub fn run(
     if crate::settings::engines::run(view, rest, window, cx) {
         return;
     }
-    if crate::settings::general_subpages::run(view, rest, window, cx) {
+    if installed_apps::run(view, rest, cx)
+        || crate::settings::general_subpages::run(view, rest, window, cx)
+    {
         cx.notify();
         return;
     }

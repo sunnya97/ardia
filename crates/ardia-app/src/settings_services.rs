@@ -146,6 +146,9 @@ impl AppCoordinator {
                 .unlocked(profile, Instant::now());
             return Some(Value::Bool(open));
         }
+        if query == &SettingsQuery::InstalledApps {
+            return Some(self.installed_apps_for_settings());
+        }
         if query == &SettingsQuery::ControlApprovals {
             self.note_approvals_seen();
         }
@@ -166,7 +169,9 @@ impl AppCoordinator {
     pub(crate) fn settings_revision_of(&self, query: &SettingsQuery) -> Option<u64> {
         if matches!(
             query,
-            SettingsQuery::PasswordsUnlocked(_) | SettingsQuery::ControlApprovals
+            SettingsQuery::PasswordsUnlocked(_)
+                | SettingsQuery::ControlApprovals
+                | SettingsQuery::InstalledApps
         ) {
             return None;
         }
@@ -261,6 +266,7 @@ impl AppCoordinator {
                 SettingsQuery::PasswordsUnlocked(_)
                 | SettingsQuery::SavedInstallId
                 | SettingsQuery::ControlApprovals
+                | SettingsQuery::InstalledApps
                 | SettingsQuery::HiddenElements(_) => return,
             };
             ardia_profile::record_latency_since(ardia_profile::Span::SettingsQuery, asked);
@@ -618,6 +624,9 @@ impl AppCoordinator {
                     call.stale(),
                 );
             }
+            SettingsCall::InstalledApp { path, action } => {
+                return self.run_installed_app_action(path, *action);
+            }
             SettingsCall::RestoreHiddenElements { profile, filters } => {
                 return self.restore_hidden_for_settings(profile, filters.clone());
             }
@@ -851,6 +860,7 @@ impl AppCoordinator {
                 | SettingsCall::StopWatch
                 | SettingsCall::ViewMyData
                 | SettingsCall::RevokeApproval(_)
+                | SettingsCall::InstalledApp { .. }
                 | SettingsCall::RestoreHiddenElements { .. }
                 | SettingsCall::ReadUserFilters(_)
                 | SettingsCall::SaveUserFilters { .. }
