@@ -72,14 +72,69 @@ pub(super) fn installed_app_matching(
             .map(|app| InstalledApp {
                 name: app.name.clone(),
                 path: app.path.clone(),
-                app_id: app
-                    .shortcut_id
-                    .clone()
-                    .or_else(|| app_id_from_data_dir(&app.user_data_dir).map(str::to_owned)),
+                app_id: app.id().map(str::to_owned),
                 profile_folder: profile_folder_of(app, folder),
             });
         (app, cache.is_stale(now))
     })
+}
+
+pub(super) struct ListedShim {
+    pub name: String,
+    pub path: PathBuf,
+    pub origin: String,
+    pub app_id: Option<String>,
+    profile_folders: Vec<String>,
+}
+
+impl ListedShim {
+    pub fn belongs_to(&self, profile_folder: &str) -> bool {
+        self.profile_folders.is_empty()
+            || self
+                .profile_folders
+                .iter()
+                .any(|folder| folder == profile_folder)
+    }
+}
+
+pub(super) fn listed(folder: &ShimsFolder, now: Instant) -> (Vec<ListedShim>, bool) {
+    CACHE.with(|cache| {
+        if !cache.covers(folder) {
+            return (Vec::new(), true);
+        }
+        let apps = cache
+            .apps
+            .iter()
+            .filter(|app| app.user_data_dir.starts_with(&folder.chromium_dir))
+            .map(|app| {
+                let app_id = app.id().map(str::to_owned);
+                let shared = app_id
+                    .as_ref()
+                    .and_then(|id| cache.shim_profiles.get(id))
+                    .cloned();
+                ListedShim {
+                    name: app.name.clone(),
+                    path: app.path.clone(),
+                    origin: app.origin.clone(),
+                    profile_folders: profile_folder_of(app, folder)
+                        .map(|own| vec![own])
+                        .or(shared)
+                        .or_else(|| app.profile_dir.clone().map(|dir| vec![dir]))
+                        .unwrap_or_default(),
+                    app_id,
+                }
+            })
+            .collect();
+        (apps, cache.is_stale(now))
+    })
+}
+
+impl ShimApp {
+    fn id(&self) -> Option<&str> {
+        self.shortcut_id
+            .as_deref()
+            .or_else(|| app_id_from_data_dir(&self.user_data_dir))
+    }
 }
 
 impl ShimsCache {
@@ -202,11 +257,7 @@ fn matches_profile(app: &ShimApp, folder: &ShimsFolder, shim_profiles: &ShimProf
     if first != OsStr::new(MULTI_PROFILE_DIR) {
         return false;
     }
-    let app_id = app
-        .shortcut_id
-        .as_deref()
-        .or_else(|| app_id_from_data_dir(&app.user_data_dir));
-    if let Some(installed) = app_id.and_then(|id| shim_profiles.get(id)) {
+    if let Some(installed) = app.id().and_then(|id| shim_profiles.get(id)) {
         return installed.iter().any(|name| name == &folder.profile_folder);
     }
     match app.profile_dir.as_deref() {
@@ -1101,5 +1152,65 @@ mod tests {
             |_| panic!("a launch that never started must not run its fallback"),
         );
         assert!(!took, "the caller keeps the normal path");
+    }
+
+    #[test]
+    fn listed_apps_belong_to_the_profiles_they_were_installed_in() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let scratch = tempfile::tempdir().unwrap();
+        let shims = scratch.path().join("shims");
+        let chromium = scratch.path().join("Chromium");
+        std::fs::create_dir_all(&chromium).unwrap();
+        let shared = "bbdeiblfgdokhlblpgeaokenkfknecgl";
+        let own = "aaaabbbbccccddddeeeeffffgggghhhh";
+        let multi = chromium.join("-/Web Applications");
+        write_shim_with(
+            &shims,
+            "Messenger",
+            "https://www.messenger.com/",
+            &multi.join(format!("_crx_{shared}")),
+            Some(shared),
+            None,
+        );
+        write_shim(
+            &shims,
+            "Notes",
+            "https://notes.example/start",
+            &chromium.join(format!("Profile work/Web Applications/_crx_{own}")),
+        );
+        write_shim(
+            &shims,
+            "Someone else's",
+            "https://other.example/",
+            &scratch.path().join("Other/-/Web Applications/_crx_x"),
+        );
+        std::fs::write(
+            chromium.join("Local State"),
+            format!(r#"{{"app_shims":{{"{shared}":{{"installed_profiles":["Default"]}}}}}}"#),
+        )
+        .unwrap();
+        let folder = ShimsFolder {
+            dir: shims.clone(),
+            chromium_dir: chromium,
+            profile_folder: "Default".into(),
+        };
+        let now = Instant::now();
+        let (unread, stale) = listed(&folder, now);
+        assert!(unread.is_empty() && stale);
+        read(&folder, now);
+
+        let (apps, stale) = listed(&folder, now);
+        assert!(!stale);
+        let names: Vec<_> = apps.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, ["Messenger", "Notes"]);
+        assert_eq!(apps[0].app_id.as_deref(), Some(shared));
+        assert_eq!(apps[1].app_id.as_deref(), Some(own));
+        assert!(apps[0].belongs_to("Default") && !apps[0].belongs_to("Profile work"));
+        assert!(apps[1].belongs_to("Profile work") && !apps[1].belongs_to("Default"));
+
+        std::fs::remove_dir_all(shims.join("Messenger.app")).unwrap();
+        last_read_saw_an_older_folder();
+        assert!(read(&folder, now + SHIMS_RECHECK_AFTER));
+        assert_eq!(listed(&folder, now + SHIMS_RECHECK_AFTER).0.len(), 1);
     }
 }

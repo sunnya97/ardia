@@ -1,4 +1,5 @@
 mod command_bar;
+mod installed_apps;
 mod link_options;
 mod little_ardia;
 
@@ -940,10 +941,8 @@ pub const ROWS: &[Row] = &[
     row("tabs.appLinksFirst", Tabs, "Links", "Put external links first when they open as tabs", Toggle("appLinksFirst"))
         .says("They go to the top, just below your pinned tabs.")
         .keys("external links other apps default browser top first left position"),
-    row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps"))
-        .says("Links to a site you installed as an app open in that app.")
-        .keys("installed app pwa web app open links target blank new tab external links site installed")
-        .when(MAC_ONLY, ""),
+    installed_apps::OPEN_LINKS,
+    installed_apps::MANAGE,
     little_ardia::OPENS_NEW_TAB_LINKS,
     little_ardia::SHORTCUT_FROM_ANY_APP,
     little_ardia::STAYS_ON_TOP,

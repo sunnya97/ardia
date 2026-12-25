@@ -179,6 +179,60 @@ pub(super) fn shoot_the_open_links_in_apps_row_in_settings() {
     }
 }
 
+pub(super) fn shoot_the_installed_apps_page_in_settings() {
+    use ardia_ui::settings::data::SettingsQuery;
+
+    for (dark, installed) in [(false, true), (true, true), (false, false)] {
+        let mut shot = Shot::settings(
+            Pane::Tabs,
+            SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+            move |host| {
+                let app = |name: &str, url: &str| {
+                    serde_json::json!({
+                        "name": name,
+                        "path": format!("/Applications/{name}.app"),
+                        "url": url,
+                        "profile": "default",
+                    })
+                };
+                let apps = if installed {
+                    vec![
+                        app("Example Domain", "https://example.com"),
+                        app("Messenger", "https://www.messenger.com"),
+                    ]
+                } else {
+                    Vec::new()
+                };
+                host.set_settings_value(SettingsQuery::InstalledApps, apps.into());
+            },
+        );
+        shot.cx
+            .update_window(shot.handle, |root, window, cx| {
+                root.downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("the settings view")
+                    .update(cx, |view, cx| {
+                        ardia_ui::settings::subpages::open_detail(
+                            view,
+                            Some(ardia_ui::settings::subpages::Detail::InstalledApps),
+                            window,
+                            cx,
+                        );
+                    });
+            })
+            .expect("the window is open");
+        shot.settle();
+        shot.save(
+            match (dark, installed) {
+                (true, _) => "settings-installed-apps-dark",
+                (false, true) => "settings-installed-apps-light",
+                (false, false) => "settings-installed-apps-empty",
+            },
+            0,
+            420,
+        );
+    }
+}
+
 pub(super) fn shoot_the_import_window_for_a_browser_without_data() {
     let listed = |id: &str, name: &str| ardia_ui::host_data::ImportBrowser {
         id: id.into(),
