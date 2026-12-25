@@ -379,6 +379,7 @@ pub fn toolbar_field_probe(window: String, tab: TabId) -> AnyElement {
 pub fn address_field_buttons_held(c: &Chrome) -> bool {
     use ardia_state::windows::Popover;
     let sidebar = c.layout.sidebar_shows_address();
+    let extensions_in_field = sidebar && c.layout.extension_bar <= 0.0;
     let popover_held = match &c.window.chrome.popover {
         Some(Popover::SiteControls | Popover::BlockedPopups | Popover::Extensions) => true,
         Some(Popover::Zoom) => !c.ui.zoom_bubble,
@@ -388,15 +389,13 @@ pub fn address_field_buttons_held(c: &Chrome) -> bool {
     };
     let menu_held = match &c.ui.menu {
         Some((
-            MenuTarget::Extensions
-            | MenuTarget::ToolbarExtensions(..)
-            | MenuTarget::Extension(_)
-            | MenuTarget::CastRoutes,
+            MenuTarget::Extensions | MenuTarget::ToolbarExtensions(..) | MenuTarget::CastRoutes,
             _,
         )) => sidebar,
+        Some((MenuTarget::Extension(_), _)) => extensions_in_field,
         _ => false,
     };
-    let sidebar_overlay = sidebar && c.host.extension_popup(&c.window.id).is_some();
+    let sidebar_overlay = extensions_in_field && c.host.extension_popup(&c.window.id).is_some();
     popover_held || menu_held || sidebar_overlay
 }
 

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::chrome_slots::{self, SlotId};
 use crate::msg::Msg;
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::{IconButton, TileFace};
 use crate::primitives::icons::Icon;
 use crate::scale::px;
 use crate::sidebar::header::window_menu;
@@ -437,44 +437,66 @@ fn extension_actions(
 ) -> gpui::Stateful<gpui::Div> {
     let c = bar.c;
     let row = bar.row;
+    let pitch = row.extension_button + row.item_gap;
+    let shown = items.actions.min(actions.len());
     target
         .children({
-            let shown = items.actions.min(actions.len());
             let reorderable = !c.window.profile_id.is_incognito() && shown > 1;
             actions
                 .iter()
                 .take(items.actions)
                 .enumerate()
                 .map(move |(index, action)| {
-                    action_button(bar, &tab.id, action, (index, shown), reorderable)
+                    let shift = crate::content::toolbar_extensions::slot_shift(
+                        &c.window.id,
+                        index,
+                        pitch,
+                        shown,
+                    );
+                    let slot = (index, (shift, 0.0));
+                    action_button(bar, Some(&tab.id), action, slot, reorderable, None)
                 })
         })
-        .on_drop({
-            let emit = c.emit.clone();
-            let pitch = row.extension_button + row.item_gap;
-            let shown = items.actions.min(actions.len());
+        .map(|this| {
+            reorders(this, c, move |from, (dx, _)| {
+                crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
+            })
+        })
+        .when(items.overflow, |this| {
+            this.child(extensions_menu_button(bar, &tab.id, None))
+        })
+}
+
+pub(super) fn reorders(
+    target: gpui::Stateful<gpui::Div>,
+    c: &Chrome,
+    landing: impl Fn(usize, (f32, f32)) -> Option<usize> + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let emit = c.emit.clone();
+    target
+        .on_drop(
             move |_: &crate::content::toolbar_extensions::ExtensionDrag, window, cx| {
-                if let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended()
-                    && let Some(to) =
-                        crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
+                if let Some((id, from, moved)) = crate::content::toolbar_extensions::drag_ended()
+                    && let Some(to) = landing(from, moved)
                 {
                     ardia_telemetry::counts::count("toolbar_extension_moves");
                     emit.send(Msg::MoveExtension { extension: id, to }, window, cx);
                 }
                 window.refresh();
-            }
-        })
+            },
+        )
         .on_mouse_up_out(MouseButton::Left, |_, window, _| {
             if crate::content::toolbar_extensions::drag_ended().is_some() {
                 window.refresh();
             }
         })
-        .when(items.overflow, |this| {
-            this.child(extensions_menu_button(bar, &tab.id))
-        })
 }
 
-fn extensions_menu_button(bar: &Bar, tab: &ardia_state::TabId) -> AnyElement {
+pub(super) fn extensions_menu_button(
+    bar: &Bar,
+    tab: &ardia_state::TabId,
+    cell: Option<TileFace>,
+) -> AnyElement {
     let c = bar.c;
     let row = bar.row;
     let ink = bar.ink;
@@ -500,6 +522,10 @@ fn extensions_menu_button(bar: &Bar, tab: &ardia_state::TabId) -> AnyElement {
                 .glyph(EXTENSION_GLYPH)
                 .color(ink.icon)
                 .fills(ink.hover, ink.pressed)
+                .map(|button| match cell {
+                    Some(cell) => button.tile(cell),
+                    None => button,
+                })
                 .tooltip("Extensions", c.p)
                 .on_click(move |event, window, cx| {
                     note_press(pressed);

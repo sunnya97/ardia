@@ -183,6 +183,11 @@ pub enum HostCall {
         extension: String,
         pinned: bool,
     },
+    MoveExtension {
+        window: WindowId,
+        extension: String,
+        to: usize,
+    },
     CloseExtensionPopup(WindowId),
     FocusExtensionView(WindowId, ardia_engine::ViewToken),
     RemoveExtension {
@@ -2091,34 +2096,7 @@ impl UiHost for MockUiHost {
                 window,
                 extension_id,
                 pinned,
-            } => {
-                self.record(HostCall::PinExtension {
-                    window,
-                    extension: extension_id.clone(),
-                    pinned,
-                });
-                let changed = {
-                    let mut recorded = self.recorded.lock();
-                    let next = recorded
-                        .extensions
-                        .iter()
-                        .filter_map(|item| item.pinned_index)
-                        .max()
-                        .map_or(0, |last| last + 1);
-                    recorded
-                        .extensions
-                        .iter_mut()
-                        .find(|item| item.id == extension_id)
-                        .map(|item| {
-                            item.pinned = pinned;
-                            item.pinned_index = pinned.then_some(next);
-                        })
-                        .is_some()
-                };
-                if changed {
-                    self.signal.emit(HostTopics::EXTENSIONS);
-                }
-            }
+            } => self.pin_extension(window, extension_id, pinned),
             ExtensionCommand::ClosePopup(window) => {
                 self.record(HostCall::CloseExtensionPopup(window.clone()));
                 if self.recorded.lock().popups.remove(&window).is_some() {
@@ -2140,9 +2118,16 @@ impl UiHost for MockUiHost {
             ExtensionCommand::InstallCrx { window, path } => {
                 self.record(HostCall::InstallCrx { window, path });
             }
-            ExtensionCommand::Move { .. }
-            | ExtensionCommand::ToggleSidePanel { .. }
-            | ExtensionCommand::CloseSidePanel(_) => {}
+            ExtensionCommand::Move {
+                window,
+                extension_id,
+                to,
+            } => self.record(HostCall::MoveExtension {
+                window,
+                extension: extension_id,
+                to,
+            }),
+            ExtensionCommand::ToggleSidePanel { .. } | ExtensionCommand::CloseSidePanel(_) => {}
             ExtensionCommand::ResolveInstall {
                 request_id,
                 accepted,

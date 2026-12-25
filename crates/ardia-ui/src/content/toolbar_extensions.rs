@@ -90,8 +90,8 @@ struct DragState {
     window: WindowId,
     id: String,
     from: usize,
-    start: Option<f32>,
-    dx: f32,
+    start: Option<(f32, f32)>,
+    moved: (f32, f32),
 }
 
 thread_local! {
@@ -105,46 +105,46 @@ pub fn drag_started(window: &WindowId, id: &str, from: usize) {
             id: id.to_owned(),
             from,
             start: None,
-            dx: 0.0,
+            moved: (0.0, 0.0),
         })
     });
 }
 
-pub fn drag_moved(x: f32) {
+pub fn drag_moved((x, y): (f32, f32)) {
     DRAG.with(|drag| {
         if let Some(state) = drag.borrow_mut().as_mut() {
-            let start = *state.start.get_or_insert(x);
-            state.dx = x - start;
+            let start = *state.start.get_or_insert((x, y));
+            state.moved = (x - start.0, y - start.1);
         }
     });
 }
 
-pub fn drag_of(window: &WindowId) -> Option<(String, usize, f32)> {
+pub fn drag_of(window: &WindowId) -> Option<(String, usize, (f32, f32))> {
     DRAG.with(|drag| {
         drag.borrow()
             .as_ref()
             .filter(|state| &state.window == window)
-            .map(|state| (state.id.clone(), state.from, state.dx))
+            .map(|state| (state.id.clone(), state.from, state.moved))
     })
 }
 
-pub fn drag_ended() -> Option<(String, usize, f32)> {
+pub fn drag_ended() -> Option<(String, usize, (f32, f32))> {
     DRAG.with(|drag| {
         drag.borrow_mut()
             .take()
-            .map(|state| (state.id, state.from, state.dx))
+            .map(|state| (state.id, state.from, state.moved))
     })
 }
 
 pub fn slot_shift(window: &WindowId, index: usize, pitch: f32, count: usize) -> f32 {
     match drag_of(window) {
-        Some((_, from, dx)) if from == index => {
+        Some((_, from, (dx, _))) if from == index => {
             let lowest = -(from as f32) * pitch;
             let highest =
                 (count.saturating_sub(1) - from.min(count.saturating_sub(1))) as f32 * pitch;
             dx.clamp(lowest, highest)
         }
-        Some((_, from, dx)) => make_room_shift(index, Some((from, dx)), pitch, count),
+        Some((_, from, (dx, _))) => make_room_shift(index, Some((from, dx)), pitch, count),
         None => 0.0,
     }
 }
@@ -152,6 +152,65 @@ pub fn slot_shift(window: &WindowId, index: usize, pitch: f32, count: usize) -> 
 pub fn drop_target(from: usize, dx: f32, pitch: f32, count: usize) -> Option<usize> {
     let to = drop_index(from, dx, pitch, count);
     (to != from).then_some(to)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlotGrid {
+    pub columns: usize,
+    pub pitch: (f32, f32),
+    pub count: usize,
+}
+
+impl SlotGrid {
+    fn place(&self, index: usize) -> (f32, f32) {
+        let columns = self.columns.max(1);
+        (
+            (index % columns) as f32 * self.pitch.0,
+            (index / columns) as f32 * self.pitch.1,
+        )
+    }
+
+    fn landing(&self, from: usize, (dx, dy): (f32, f32)) -> usize {
+        let columns = self.columns.max(1);
+        let column = drop_index(from % columns, dx, self.pitch.0, columns);
+        let row = drop_index(
+            from / columns,
+            dy,
+            self.pitch.1,
+            self.count.div_ceil(columns),
+        );
+        (row * columns + column).min(self.count.saturating_sub(1))
+    }
+
+    pub fn drop_target(&self, from: usize, moved: (f32, f32)) -> Option<usize> {
+        let to = self.landing(from, moved);
+        (to != from).then_some(to)
+    }
+
+    pub fn shift(&self, window: &WindowId, index: usize) -> (f32, f32) {
+        let Some((_, from, moved)) = drag_of(window) else {
+            return (0.0, 0.0);
+        };
+        let here = self.place(index);
+        if from == index {
+            let right = self.columns.min(self.count).saturating_sub(1) as f32 * self.pitch.0;
+            let bottom = self.place(self.count.saturating_sub(1)).1;
+            return (
+                (here.0 + moved.0).clamp(0.0, right.max(here.0)) - here.0,
+                (here.1 + moved.1).clamp(0.0, bottom.max(here.1)) - here.1,
+            );
+        }
+        let to = self.landing(from, moved);
+        let seat = if from < index && index <= to {
+            index - 1
+        } else if to <= index && index < from {
+            index + 1
+        } else {
+            index
+        };
+        let there = self.place(seat);
+        (there.0 - here.0, there.1 - here.1)
+    }
 }
 
 #[cfg(test)]
@@ -196,17 +255,56 @@ mod tests {
     fn dragging_moves_a_button_and_makes_room_like_the_old_toolbar() {
         let window = WindowId::new("w");
         drag_started(&window, "b", 1);
-        drag_moved(100.0);
-        drag_moved(160.0);
+        drag_moved((100.0, 8.0));
+        drag_moved((160.0, 8.0));
         assert_eq!(slot_shift(&window, 1, 30.0, 3), 30.0);
         assert_eq!(slot_shift(&window, 2, 30.0, 3), -30.0);
         assert_eq!(slot_shift(&window, 0, 30.0, 3), 0.0);
         assert_eq!(slot_shift(&WindowId::new("other"), 2, 30.0, 3), 0.0);
-        let (id, from, dx) = drag_ended().unwrap();
+        let (id, from, (dx, _)) = drag_ended().unwrap();
         assert_eq!((id.as_str(), from), ("b", 1));
         assert_eq!(drop_target(from, dx, 30.0, 3), Some(2));
         assert_eq!(drop_target(1, 4.0, 30.0, 3), None);
         assert!(drag_ended().is_none());
+    }
+
+    #[test]
+    fn dragging_across_wrapped_rows_moves_every_button_between_by_one_seat() {
+        for columns in 1..=5 {
+            for count in 1..=10 {
+                let grid = SlotGrid {
+                    columns,
+                    pitch: (34.0, 32.0),
+                    count,
+                };
+                for from in 0..count {
+                    for wanted in 0..count {
+                        let window = WindowId::new("grid");
+                        let (start, end) = (grid.place(from), grid.place(wanted));
+                        let moved = (end.0 - start.0, end.1 - start.1);
+                        drag_started(&window, "x", from);
+                        drag_moved((0.0, 0.0));
+                        drag_moved(moved);
+                        let mut seats: Vec<(i32, i32)> = (0..count)
+                            .map(|index| {
+                                let place = grid.place(index);
+                                let shift = grid.shift(&window, index);
+                                ((place.0 + shift.0) as i32, (place.1 + shift.1) as i32)
+                            })
+                            .collect();
+                        assert_eq!(seats[from], (end.0 as i32, end.1 as i32));
+                        seats.sort_unstable();
+                        seats.dedup();
+                        assert_eq!(seats.len(), count, "no two buttons share a seat");
+                        assert_eq!(
+                            grid.drop_target(from, moved),
+                            (wanted != from).then_some(wanted)
+                        );
+                        drag_ended();
+                    }
+                }
+            }
+        }
     }
 
     #[test]

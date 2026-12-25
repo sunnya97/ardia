@@ -33,8 +33,8 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::Glass => "appearance.interfaceStyle",
         When::Outlines => "appearance.elementOutlines",
         When::Sidebar => "tabs.layout",
-        When::SidebarAddress if top => "tabs.layout",
-        When::ToolbarAddress if !minimalism => "appearance.addressBar",
+        When::SidebarAddress | When::AddressInSidebar if top => "tabs.layout",
+        When::ToolbarAddress | When::AddressInSidebar if !minimalism => "appearance.addressBar",
         When::CentredCommandBar if !minimalism => "appearance.commandBarPlacement",
         When::Framed if !minimalism => "appearance.pageFrame",
         When::NewTabPage if settings.new_tab_opens != NewTabOpens::Page => "tabs.newTabOpens",
@@ -52,6 +52,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::Minimalism
         | When::StandardLayout
         | When::SidebarAddress
+        | When::AddressInSidebar
         | When::ToolbarAddress
         | When::CentredCommandBar
         | When::Framed

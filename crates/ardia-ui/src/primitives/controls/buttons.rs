@@ -193,6 +193,7 @@ pub struct IconButton {
     keyboard: Option<(gpui::FocusHandle, Hsla)>,
     press_scale: Option<f32>,
     bar_border: Option<Hsla>,
+    tile: Option<TileFace>,
     ring: Hsla,
 }
 
@@ -288,33 +289,6 @@ impl IconButton {
             .active(move |style| style.bg(pressed))
     }
 
-    pub(crate) fn toolbar_chip_on(
-        base: Div,
-        id: impl Into<ElementId>,
-        height: f32,
-        titled: bool,
-        open: bool,
-        fills: (Hsla, Hsla),
-    ) -> Stateful<Div> {
-        Self::toolbar_surface_on(base, id, "", height, radius::toolbar(), open, fills)
-            .w_auto()
-            .min_w(px(height))
-            .gap(px(TOOLBAR_CHIP_GAP))
-            .when(titled, |this| this.px(px(TOOLBAR_CHIP_PADDING)))
-    }
-
-    pub(crate) fn toolbar_chip_drop_target(
-        chip: Stateful<Div>,
-        dropping: bool,
-        (fill, ring): (Hsla, Hsla),
-    ) -> Stateful<Div> {
-        chip.when(dropping, |this| {
-            this.bg(fill)
-                .border(px(TOOLBAR_DROP_RING))
-                .border_color(ring)
-        })
-    }
-
     pub fn new(id: impl Into<ElementId>, icon: Icon, p: &Palette) -> Self {
         IconButton {
             id: id.into(),
@@ -344,6 +318,7 @@ impl IconButton {
             keyboard: None,
             press_scale: None,
             bar_border: None,
+            tile: None,
             ring: p.form_accent,
         }
     }
@@ -563,6 +538,7 @@ impl IconButton {
             .relative()
             .flex_none()
             .size(px(self.square))
+            .when_some(self.tile, |this, face| face.frame(this))
             .rounded(px(self.radius))
             .flex()
             .items_center()
@@ -1174,6 +1150,8 @@ pub(crate) use keyboard::{focus_ring, keyboard_focus, keyboard_only};
 mod keyboard_tests;
 mod push_variants;
 mod slots;
+mod toolbar_faces;
+pub(crate) use toolbar_faces::TileFace;
 
 pub use action_tile::{
     ACTION_TILE_CAPTION_RISE, ACTION_TILE_GROUP, ActionTile, ActionTileLabel, ActionTileLook,

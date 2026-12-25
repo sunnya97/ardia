@@ -1,6 +1,9 @@
 mod address;
 mod docked_sidebar;
+mod extension_bar;
+mod strip;
 mod traffic_lights;
+pub use strip::{strip_peek_rect, strip_rect};
 pub use traffic_lights::STRIP_LANDING_FADE;
 
 pub use address::{AddressChrome, ToolbarPlace};
@@ -80,6 +83,7 @@ pub struct ChromeLayout {
     pub sidebar_field: bool,
     pub header: f32,
     pub first_row_top: f32,
+    pub extension_bar: f32,
     pub card: Rect,
     pub unreserved_card: Rect,
     pub(crate) held: HeldPageSpans,
@@ -333,25 +337,6 @@ fn strip_card_top(inset: f32, dock: f32) -> f32 {
     on_whole_points_between(inset, tab_strip::CARD_TOP, dock)
 }
 
-pub fn strip_rect(width: f32) -> Rect {
-    Rect::new(0.0, 0.0, width, tab_strip::CARD_TOP)
-}
-
-pub fn strip_peek_rect(frame: PageFrame, width: f32, slide: f32) -> Rect {
-    let gap = frame.peek;
-    let rest = Rect::new(
-        gap.left,
-        gap.top,
-        (width - 2.0 * gap.left).max(0.0),
-        STRIP_PEEK_HEIGHT,
-    );
-    let shift = (1.0 - ease(slide)) * (rest.h + PEEK_OVERRUN);
-    Rect {
-        y: rest.y - shift,
-        ..rest
-    }
-}
-
 pub fn chrome_layout(input: LayoutInput) -> ChromeLayout {
     chrome_layout_morphing(input, FloatMorph::default())
 }
@@ -445,6 +430,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             sidebar_field,
             header,
             first_row_top,
+            extension_bar: 0.0,
             card,
             unreserved_card: card,
             held: HeldPageSpans::new(card, card.w),
@@ -555,6 +541,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         sidebar_field,
         header,
         first_row_top,
+        extension_bar: 0.0,
         card,
         unreserved_card: card,
         held: HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0)),

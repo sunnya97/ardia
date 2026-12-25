@@ -169,6 +169,7 @@ mod shortcut_keywords;
 mod shortcut_rebinds;
 mod sidebar_drop_motion;
 mod sidebar_edges;
+mod sidebar_extension_bar;
 mod sidebar_field_corners;
 mod sidebar_holds;
 mod sidebar_hover_trail;

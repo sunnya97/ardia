@@ -1382,6 +1382,15 @@
   "synced": true
  },
  {
+  "key": "extensionsBelowAddress",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "addressBarAction",
   "schema": {
    "type": "string",
