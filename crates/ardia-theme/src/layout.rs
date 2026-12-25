@@ -297,6 +297,11 @@ pub mod sidebar {
     pub const GROUP_INSET: f32 = 3.0;
     pub const SCROLL_EDGE_LINE: f32 = 1.0;
     pub const FOOTER_HEIGHT: f32 = 41.0;
+    pub const EXTENSION_HEIGHT: f32 = 28.0;
+    pub const EXTENSION_MIN_WIDTH: f32 = 30.0;
+    pub const EXTENSION_MAX_WIDTH: f32 = 64.0;
+    pub const EXTENSION_GAP: f32 = 4.0;
+    pub const EXTENSION_ROWS: usize = 2;
     pub const SWITCHER_BAND_HEIGHT: f32 = 28.0;
     pub const SWITCHER_DOT: f32 = 6.0;
     pub const SWITCHER_ITEM: f32 = 12.0;

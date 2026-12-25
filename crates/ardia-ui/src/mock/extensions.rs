@@ -15,6 +15,35 @@ impl MockUiHost {
         self.recorded.lock().last_extension_anchor.take()
     }
 
+    pub(super) fn pin_extension(&self, window: WindowId, extension: String, pinned: bool) {
+        self.record(HostCall::PinExtension {
+            window,
+            extension: extension.clone(),
+            pinned,
+        });
+        let changed = {
+            let mut recorded = self.recorded.lock();
+            let next = recorded
+                .extensions
+                .iter()
+                .filter_map(|item| item.pinned_index)
+                .max()
+                .map_or(0, |last| last + 1);
+            recorded
+                .extensions
+                .iter_mut()
+                .find(|item| item.id == extension)
+                .map(|item| {
+                    item.pinned = pinned;
+                    item.pinned_index = pinned.then_some(next);
+                })
+                .is_some()
+        };
+        if changed {
+            self.signal.emit(HostTopics::EXTENSIONS);
+        }
+    }
+
     pub(super) fn remove_extension(&self, window: WindowId, extension: String) {
         self.recorded
             .lock()

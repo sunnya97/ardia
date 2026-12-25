@@ -812,6 +812,7 @@
   "addressBar": "toolbar",
   "addressBarAction": "copyLink",
   "addressBarButtons": "hover",
+  "extensionsBelowAddress": false,
   "containerIndicator": "tint",
   "afterClosingTab": "previouslyActive",
   "allowJavaScriptFromAppleEvents": false,

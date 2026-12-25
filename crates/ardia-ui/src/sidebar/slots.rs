@@ -131,12 +131,28 @@ pub(super) fn layout(
             pages(c, gpui_window, position, index, page_height),
         );
     if arc {
-        portal = portal.named("sidebar.field", address_field(c));
+        portal = portal.named("sidebar.field", field_and_extensions(c));
     }
     if let Some(bottom) = bottom {
         portal = portal.named("sidebar.footer", bottom);
     }
     portal.into_any_element()
+}
+
+fn field_and_extensions(c: &Chrome) -> AnyElement {
+    let bar = (c.layout.extension_bar > 0.0)
+        .then(|| crate::content::toolbar::extension_bar(c, sidebar_inner_width(c)))
+        .flatten();
+    match bar {
+        Some(bar) => div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(address_field(c))
+            .child(bar)
+            .into_any_element(),
+        None => address_field(c),
+    }
 }
 
 fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
@@ -146,7 +162,7 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     let window_key = c.window.id.as_str().to_owned();
     let (position, pager_moving) = super::library::sync(c, index, now);
     let field = if arc {
-        ARC_FIELD_ROW + ARC_FIELD_GAP
+        ARC_FIELD_ROW + ARC_FIELD_GAP + c.layout.extension_bar
     } else {
         0.0
     };
@@ -188,7 +204,7 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
                 this.child(slots::layout(c, window, position, index, page_height, arc))
             } else {
                 this.child(header(c))
-                    .when(arc, |this| this.child(address_field(c)))
+                    .when(arc, |this| this.child(field_and_extensions(c)))
                     .child(pages(c, window, position, index, page_height))
                     .children(footer(c, position))
             }

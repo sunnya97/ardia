@@ -1,3 +1,4 @@
+mod address_bar;
 mod command_bar;
 mod link_options;
 mod little_ardia;
@@ -157,6 +158,7 @@ pub enum When {
     Outlines,
     StandardLayout,
     SidebarAddress,
+    AddressInSidebar,
     ToolbarAddress,
     CentredCommandBar,
     NewTabCommandBar,
@@ -280,6 +282,7 @@ impl Row {
             | When::TopTabs
             | When::Outlines
             | When::SidebarAddress
+            | When::AddressInSidebar
             | When::StandardLayout
             | When::ToolbarAddress
             | When::CentredCommandBar
@@ -340,6 +343,9 @@ impl Row {
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
             When::Outlines => settings.element_outlines,
             When::SidebarAddress => !top && !settings.minimalism_mode,
+            When::AddressInSidebar => {
+                !top && !settings.minimalism_mode && settings.address_bar == AddressBar::Sidebar
+            }
             When::StandardLayout => !settings.minimalism_mode,
             When::ToolbarAddress => {
                 !settings.minimalism_mode && (top || settings.address_bar == AddressBar::Toolbar)
@@ -596,7 +602,6 @@ pub const COMMAND_BAR_PLACES: Cards = &[
         "Floats over the page, like Arc.",
     ),
 ];
-const ADDRESS_BAR_BUTTONS: Options = &[("hover", "Show on hover"), ("always", "Always show")];
 const MINIMALISM_PINNED_ICONS: Options = &[("letters", "Letters"), ("logos", "Site Logos")];
 pub const BOOKMARKS_BAR: Options = &[
     ("always", "Always"),
@@ -1037,10 +1042,7 @@ pub const ROWS: &[Row] = &[
         .when(When::SidebarAddress, "Use the sidebar and turn off Minimalism mode"),
     command_bar::COMMAND_BAR_PLACEMENT,
     command_bar::COMMAND_BAR_ON_CLICK,
-    row("appearance.compactToolbar", Appearance, "Toolbar", "Compact toolbar", Toggle("compactToolbar"))
-        .says("A shorter toolbar, so pages get more room.")
-        .keys("toolbar height smaller toolbar thin toolbar slim dense helium video 16:9 black bars url bar")
-        .when(When::ToolbarAddress, "Put the address in the toolbar and turn off Minimalism mode"),
+    address_bar::COMPACT,
     row("appearance.hideToolbarWhileScrolling", Appearance, "Toolbar", "Shrink toolbar while scrolling", Toggle("hideToolbarWhileScrolling"))
         .says("Scrolling down shrinks the toolbar to a thin strip.")
         .keys("hide toolbar auto hide toolbar toolbar hides address bar hides collapse compact scroll shrink shrinking")
@@ -1049,10 +1051,8 @@ pub const ROWS: &[Row] = &[
         .says("Shows the path as well as the site. Point at the address to see it any time.")
         .keys("address url https full url address bar path query")
         .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
-    row("appearance.addressBarButtons", Appearance, "Toolbar", "Address bar buttons", Popup("addressBarButtons", ADDRESS_BAR_BUTTONS))
-        .says("Show on hover hides them until you point at the address bar.")
-        .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar")
-        .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
+    address_bar::BUTTONS,
+    address_bar::EXTENSIONS_BELOW,
     row("appearance.bookmarksBar", Appearance, "Toolbar", "Bookmarks bar", Control::Custom(C::BookmarksBar))
         .says("Below the toolbar. ⇧⌘B toggles it.")
         .keys("bookmarks bar favorites bar favourites bar toolbar hide bookmarks show bookmarks show bookmarks bar bookmark button star bookmarks menu copy url arc no bookmarks"),

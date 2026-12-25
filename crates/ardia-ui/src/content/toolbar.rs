@@ -20,7 +20,7 @@ use gpui::{
 use crate::content::load_color::LoadColors;
 use crate::host_data::MediaCapture;
 use crate::msg::Msg;
-use crate::primitives::controls::IconButton;
+use crate::primitives::controls::{IconButton, TileFace};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
@@ -28,6 +28,7 @@ use crate::window::layout::Rect;
 
 mod actions;
 mod edge_motion;
+mod extension_bar;
 mod incognito;
 mod little_extensions;
 mod new_tab;
@@ -40,6 +41,8 @@ pub use actions::{PageAction, page_action, send_all, translate_tooltip};
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+pub(crate) use extension_bar::extension_bar;
+pub use extension_bar::{ExtensionBarPlan, extension_bar_height};
 pub use incognito::{
     IncognitoCuePlacement, floating_incognito_overlay, incognito_cue_placement,
     inline_incognito_pill, pane_owns_incognito, shows_incognito_badge,
@@ -1073,18 +1076,20 @@ fn address(
 
 fn action_button(
     bar: &Bar,
-    tab: &TabId,
+    tab: Option<&TabId>,
     action: &ToolbarAction,
-    slot: (usize, usize),
+    (index, shift): (usize, (f32, f32)),
     reorderable: bool,
+    cell: Option<TileFace>,
 ) -> AnyElement {
     let c = bar.c;
     let row = bar.row;
     let ink = bar.ink;
-    let (index, count) = slot;
-    let pitch = row.extension_button + row.item_gap;
-    let shift = crate::content::toolbar_extensions::slot_shift(&c.window.id, index, pitch, count);
-    let dim = if action.enabled {
+    let badge_inset = cell.map_or((1.0, 3.0), |cell| {
+        let aside = (cell.width - toolbar::REGULAR.extension_button) / 2.0;
+        (aside.max(0.0) + 1.0, 2.0)
+    });
+    let dim = if action.enabled && tab.is_some() {
         1.0
     } else {
         ardia_theme::tokens::DISABLED_OPACITY
@@ -1103,93 +1108,98 @@ fn action_button(
         .into_any_element(),
     };
     let action_selector = format!("toolbar-action:{}", action.id);
-    IconButton::toolbar_surface_on(
-        div(),
-        SharedString::from(action_selector.clone()),
-        "",
-        row.extension_button,
-        row.button_radius,
-        action.open,
-        (ink.hover, ink.pressed),
-    )
-    .debug_selector(move || action_selector)
-    .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
-    .aria_disabled(!action.enabled)
-    .left(px(shift))
-    .when(reorderable, |this| {
-        let drag = crate::content::toolbar_extensions::ExtensionDrag {
-            window: c.window.id.clone(),
-            id: action.id.clone(),
-            from: index,
-        };
-        this.on_drag(drag, |drag, _, _, cx| {
-            crate::content::toolbar_extensions::drag_started(&drag.window, &drag.id, drag.from);
-            cx.new(|_| crate::primitives::controls::EmptyDrag)
-        })
-        .on_drag_move(
-            |event: &gpui::DragMoveEvent<crate::content::toolbar_extensions::ExtensionDrag>,
-             window,
-             _| {
-                crate::content::toolbar_extensions::drag_moved(crate::scale::points(
-                    event.event.position.x,
-                ));
-                window.refresh();
-            },
-        )
-    })
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .on_mouse_down(MouseButton::Right, {
-        let emit = c.emit.clone();
-        let id = action.id.clone();
-        move |event, window, cx| {
-            cx.stop_propagation();
-            emit.send(
-                Msg::Menu(Some((
-                    crate::msg::MenuTarget::Extension(id.clone()),
-                    event.position,
-                ))),
-                window,
-                cx,
-            );
+    let id = SharedString::from(action_selector.clone());
+    let fills = (ink.hover, ink.pressed);
+    let (side, corner) = (row.extension_button, row.button_radius);
+    let surface = match cell {
+        Some(face) => {
+            IconButton::toolbar_tile_on(div(), id, side, corner, action.open, fills, face)
         }
-    })
-    .tooltip(crate::primitives::controls::tooltip_raw(
-        action.title.clone(),
-        c.p,
-    ))
-    .child(crate::popovers::extensions::anchor_probe(
-        &c.window.id,
-        &action.id,
-    ))
-    .on_click({
-        let send = c.emit.click(if action.open {
-            Msg::CloseExtensionPopup
-        } else {
-            Msg::Extension {
-                tab: tab.clone(),
-                extension: action.id.clone(),
-            }
-        });
-        let pressed = bar.pressed;
-        move |event, window, cx| {
-            note_press(pressed);
-            send(event, window, cx)
-        }
-    })
-    .child(glyph)
-    .when_some(action.badge.clone(), |this, badge| {
-        this.child(
-            crate::primitives::controls::Badge::toolbar(
-                badge,
-                action.badge_fill.unwrap_or(c.p.badge_fill),
-                action.badge_ink.unwrap_or(c.p.text_tab),
+        None => IconButton::toolbar_surface_on(div(), id, "", side, corner, action.open, fills),
+    };
+    surface
+        .debug_selector(move || action_selector)
+        .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
+        .aria_disabled(!action.enabled || tab.is_none())
+        .left(px(shift.0))
+        .top(px(shift.1))
+        .when(reorderable, |this| {
+            let drag = crate::content::toolbar_extensions::ExtensionDrag {
+                window: c.window.id.clone(),
+                id: action.id.clone(),
+                from: index,
+            };
+            this.on_drag(drag, |drag, _, _, cx| {
+                crate::content::toolbar_extensions::drag_started(&drag.window, &drag.id, drag.from);
+                cx.new(|_| crate::primitives::controls::EmptyDrag)
+            })
+            .on_drag_move(
+                |event: &gpui::DragMoveEvent<crate::content::toolbar_extensions::ExtensionDrag>,
+                 window,
+                 _| {
+                    crate::content::toolbar_extensions::drag_moved((
+                        crate::scale::points(event.event.position.x),
+                        crate::scale::points(event.event.position.y),
+                    ));
+                    window.refresh();
+                },
             )
-            .absolute()
-            .right(px(1.))
-            .bottom(px(3.)),
-        )
-    })
-    .into_any_element()
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, {
+            let emit = c.emit.clone();
+            let id = action.id.clone();
+            move |event, window, cx| {
+                cx.stop_propagation();
+                emit.send(
+                    Msg::Menu(Some((
+                        crate::msg::MenuTarget::Extension(id.clone()),
+                        event.position,
+                    ))),
+                    window,
+                    cx,
+                );
+            }
+        })
+        .tooltip(crate::primitives::controls::tooltip_raw(
+            action.title.clone(),
+            c.p,
+        ))
+        .child(crate::popovers::extensions::anchor_probe(
+            &c.window.id,
+            &action.id,
+        ))
+        .when_some(tab, |this, tab| {
+            this.on_click({
+                let send = c.emit.click(if action.open {
+                    Msg::CloseExtensionPopup
+                } else {
+                    Msg::Extension {
+                        tab: tab.clone(),
+                        extension: action.id.clone(),
+                    }
+                });
+                let pressed = bar.pressed;
+                move |event, window, cx| {
+                    note_press(pressed);
+                    send(event, window, cx)
+                }
+            })
+        })
+        .child(glyph)
+        .when_some(action.badge.clone(), |this, badge| {
+            this.child(
+                crate::primitives::controls::Badge::toolbar(
+                    badge,
+                    action.badge_fill.unwrap_or(c.p.badge_fill),
+                    action.badge_ink.unwrap_or(c.p.text_tab),
+                )
+                .absolute()
+                .right(px(badge_inset.0))
+                .bottom(px(badge_inset.1)),
+            )
+        })
+        .into_any_element()
 }
 
 pub fn sidebar_field_row() -> toolbar::ToolbarRow {
@@ -1230,6 +1240,14 @@ pub(crate) fn sidebar_field_items(
     }
 }
 
+fn field_actions<'a>(c: &Chrome, feed: &'a ToolbarFeed) -> &'a [ToolbarAction] {
+    if c.layout.extension_bar > 0.0 {
+        &[]
+    } else {
+        feed.actions_of(&c.window.profile_id)
+    }
+}
+
 pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
     let Some(tab) = c.active else {
         return false;
@@ -1241,7 +1259,7 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
     );
     menu || !trailing::dock_panel_edges(c).is_empty()
         || feed.casting.contains(&tab.id)
-        || !feed.actions_of(&c.window.profile_id).is_empty()
+        || !field_actions(c, &feed).is_empty()
 }
 
 pub fn sidebar_field_accessories(
@@ -1259,9 +1277,7 @@ pub fn sidebar_field_accessories(
             Some(&tab.id),
         )
     });
-    let actions = feed
-        .as_ref()
-        .map_or(&[][..], |feed| feed.actions_of(&c.window.profile_id));
+    let actions = feed.as_ref().map_or(&[][..], |feed| field_actions(c, feed));
     let casting = feed
         .as_ref()
         .zip(tab)

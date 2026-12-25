@@ -116,6 +116,7 @@
   "addressBar": "toolbar",
   "compactToolbar": false,
   "addressBarButtons": "hover",
+  "extensionsBelowAddress": false,
   "pageFrame": 9,
   "borderlessMode": false,
   "tabCornerRadius": null,

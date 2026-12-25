@@ -659,6 +659,13 @@
       "iphone": "desktop-only:desktop-extensions",
       "android": "desktop-only:desktop-extensions"
     },
+    "extensionsBelowAddress": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
     "fadeUnloadedTabs": {
       "macos": "implemented",
       "windows": "implemented",

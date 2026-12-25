@@ -44,7 +44,7 @@ use crate::primitives::text_input::{
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::ease;
 use crate::window::chrome::Chrome;
-use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
+use crate::window::layout::{ARC_FIELD_ROW, Rect};
 
 pub const LEADING_ICON: f32 = 18.0;
 pub const PANEL_ROW: f32 = 55.0;
@@ -207,7 +207,7 @@ pub fn sidebar_field_anchor(c: &Chrome) -> Option<UrlAnchor> {
     let shown = c.layout.shown_sidebar()?;
     Some(UrlAnchor {
         left: shown.x + sidebar::INSET,
-        top: shown.y + c.layout.first_row_top - ARC_FIELD_GAP - ARC_FIELD_ROW,
+        top: shown.y + c.layout.field_bottom() - ARC_FIELD_ROW,
         width: (shown.w - 2.0 * sidebar::INSET).max(0.0),
     })
 }
