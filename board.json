@@ -1,0 +1,100 @@
+{
+ "version": 1,
+ "generatedAt": "2026-12-26T15:22:35.441Z",
+ "defaultBranch": "main",
+ "mainSha": "810118798c4bc8411586fb724e2799843030d8e2",
+ "autoMergeAllowed": false,
+ "prs": [
+  {
+   "number": 4,
+   "title": "Manage the sites you installed as Mac apps from Settings",
+   "url": "https://github.com/sunnya97/ardia/pull/4",
+   "author": "sunnya97",
+   "branch": "mac-web-apps",
+   "head": "f3ca539b71ddc666b5f5ff5d8901bed83dfdbddf",
+   "base": "main",
+   "draft": false,
+   "updatedAt": "2026-12-26T13:29:23Z",
+   "gate": "failure",
+   "gateReasons": [
+    "Not in the merge queue: its author adds the `land` label (`scripts/agent/land <pr>`) once it's done",
+    "Failed: CLA didn't start (run 51772473439: a workflow file error or an Actions policy stops a run before its jobs), Conventions / conventions across the repository, GPUI / GPUI Linux (x64) build, GPUI / GPUI Linux shards, GPUI / GPUI crates, GPUI / GPUI lint (Linux), GPUI / GPUI lint (Windows), GPUI / GPUI lint (macOS), GPUI / GPUI macOS (native), Vouch didn't start (run 51772476128: a workflow file error or an Actions policy stops a run before its jobs)",
+    "Conventions didn't run on this head",
+    "Couldn't check whether it changes UI surfaces: its UI surface check waits until it is vouched and ready to land",
+    "Codex hasn't finished reviewing this head (comment `@codex review`, or add `codex-waived` to land without it)"
+   ],
+   "threads": 0,
+   "mergeable": "MERGEABLE",
+   "autoMerge": false,
+   "labels": [
+    "vouch:trusted",
+    "incomplete"
+   ],
+   "stalled": []
+  },
+  {
+   "number": 5,
+   "title": "Show pinned extensions in a row below the sidebar's address bar",
+   "url": "https://github.com/sunnya97/ardia/pull/5",
+   "author": "sunnya97",
+   "branch": "arc-extension-bar",
+   "head": "985872a6b040414922f7d51097e150ada635d674",
+   "base": "main",
+   "draft": false,
+   "updatedAt": "2026-12-26T13:29:19Z",
+   "gate": "failure",
+   "gateReasons": [
+    "Closes no issue: open one first, then put `Closes #<issue>` in the PR description (CONTRIBUTING.md, Pull requests)",
+    "Not in the merge queue: its author adds the `land` label (`scripts/agent/land <pr>`) once it's done",
+    "Failed: CLA didn't start (run 51779347554: a workflow file error or an Actions policy stops a run before its jobs), Conventions / conventions across the repository, GPUI / GPUI Linux (x64) build, GPUI / GPUI Linux shards, GPUI / GPUI crates, GPUI / GPUI lint (Linux), GPUI / GPUI lint (Windows), GPUI / GPUI lint (macOS), GPUI / GPUI macOS (native), Kani / Kani (browsing), Kani / Kani (foundations), Kani / Kani (state), Kani / Kani (state-windows), Kani / Kani (sync-adapters), Kani / Kani (webkit), Linux engine fixtures / Linux engine fixtures (1), Mobile core / Format, lint, test and deny, Vouch didn't start (run 51779346049: a workflow file error or an Actions policy stops a run before its jobs)",
+    "Conventions didn't run on this head",
+    "Couldn't check whether it changes UI surfaces: its UI surface check waits until it is vouched and ready to land",
+    "Codex hasn't finished reviewing this head (comment `@codex review`, or add `codex-waived` to land without it)"
+   ],
+   "threads": 0,
+   "mergeable": "MERGEABLE",
+   "autoMerge": false,
+   "labels": [
+    "vouch:trusted",
+    "incomplete"
+   ],
+   "stalled": []
+  },
+  {
+   "number": 2,
+   "title": "Add site-based live folders for open tabs",
+   "url": "https://github.com/sunnya97/ardia/pull/2",
+   "author": "sunnya97",
+   "branch": "feature/site-tab-folders",
+   "head": "d8a6824c8bb47da6e84f535ec23938f6e1f8149d",
+   "base": "main",
+   "draft": false,
+   "updatedAt": "2026-12-25T10:44:26Z",
+   "gate": "failure",
+   "gateReasons": [
+    "Missing before/after visual proof for UI changes (attach a before/after video or screenshots in the PR body): it changes `apps/browser/src/components/settings/panes/LiveFoldersSection.tsx`, `apps/browser/src/components/settings/rows/automationRows.ts`, `apps/browser/src/components/sidebar/LiveFolderBlock.tsx` and more",
+    "Not in the merge queue: its author adds the `land` label (`scripts/agent/land <pr>`) once it's done",
+    "Failed: CLA / cla, Checks / browser tests, share 1 of 6, Checks / browser tests, share 2 of 6, Checks / browser tests, share 3 of 6, Checks / browser tests, share 4 of 6, Checks / browser tests, share 5 of 6, Checks / browser tests, share 6 of 6, Checks / phone render tests, android, Checks / phone render tests, android release, Checks / phone render tests, ios, Checks / phone render tests, ios release, Checks / phone typecheck and node tests, Checks / repository, vouch and stale tests, Checks / typecheck, tests and Mac bundle, Checks / which checks run, Conventions / conventions across the repository, GPUI / GPUI crates, Linux / checks (UI), Linux / checks (engine fixtures), Linux / package, Site Tabs / native verification, Stale pull requests didn't start (run 47016951167: a workflow file error or an Actions policy stops a run before its jobs), Vouch / vouch, Vouch didn't start (run 47016954434: a workflow file error or an Actions policy stops a run before its jobs), Windows / desktop-ui, Windows / identity",
+    "Conventions didn't run on this head",
+    "Codex hasn't finished reviewing this head (comment `@codex review`, or add `codex-waived` to land without it)"
+   ],
+   "threads": 0,
+   "mergeable": "CONFLICTING",
+   "autoMerge": false,
+   "labels": [
+    "vouch:trusted",
+    "needs-rebase",
+    "incomplete"
+   ],
+   "stalled": []
+  }
+ ],
+ "actions": [],
+ "state": {
+  "stalled": {},
+  "jsonTried": {},
+  "visualByHead": {},
+  "uiSurfaceByHead": {},
+  "examinedRuns": []
+ }
+}
